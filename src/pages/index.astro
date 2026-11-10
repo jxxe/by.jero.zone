@@ -1,0 +1,40 @@
+---
+import { getCollection } from "astro:content";
+import Timeline from "../components/Timeline";
+import "../styles.css";
+
+const posts = (await getCollection("posts")).sort(
+  (a, b) => a.data.date.getTime() - b.data.date.getTime(),
+);
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>by.jero</title>
+  </head>
+
+  <body>
+    <main>
+      <Timeline client:load posts={posts.map((post) => ({ id: post.id, ...post.data }))} />
+    </main>
+
+    <script>
+      const main = document.querySelector("main")!;
+
+      // Turn vertical wheel scrolling into horizontal scrolling; sideways trackpad swipes work as usual
+      main.addEventListener(
+        "wheel",
+        (event) => {
+          if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+
+          event.preventDefault();
+          main.scrollLeft += event.deltaY;
+        },
+        { passive: false },
+      );
+    </script>
+  </body>
+</html>

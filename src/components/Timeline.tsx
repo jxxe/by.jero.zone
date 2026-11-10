@@ -1,0 +1,561 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+type Post = {
+  id: string;
+  date: Date;
+  caption?: string;
+  tags: string[];
+  media: string[];
+};
+
+type Point = [number, number];
+
+type Lines = {
+  main: string;
+  // The loop around the picked tag, the stroke that crosses its end into an ×, and where that × is
+  tagMark: { loop: string; cross: string; crossAt: Point } | null;
+};
+
+// Tilt of the name, matching its CSS rotate
+const NAME_TILT = (-28 * Math.PI) / 180;
+
+// How fast the line draws itself in when the page loads, in pixels per second
+const PEN_SPEED = 2000;
+
+// The gap between posts, matching .posts in the CSS
+const POST_GAP = 160;
+
+// How often a post gets a loop-de-loop in the line
+const LOOP_DE_LOOP_CHANCE = 0.2;
+
+const xy = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+
+// A smooth pen stroke through the points, with a slight hand wobble. It's a centripetal
+// Catmull-Rom curve, which doesn't overshoot into bumps or cusps where the points are
+// unevenly spaced (like a tight loop followed by a long run). The seed keeps the wobble
+// the same between redraws.
+function sketch(points: Point[], seed: string) {
+  const random = seededRandom(seed);
+  const p: Point[] = [];
+
+  // The first and last points stay exact, so strokes start and end where they're meant to (joining
+  // up, or reaching an edge). Closely spaced points (round a tight curve) wobble less, so the curve
+  // doesn't come out dented.
+  for (const [i, [x, y]] of points.entries()) {
+    const previous = points[i - 1];
+    const isEnd = i === 0 || i === points.length - 1;
+    const wobble = isEnd ? 0 : Math.min(1.5, Math.hypot(x - previous[0], y - previous[1]) * 0.06);
+    const point: Point = [x + random(-wobble, wobble), y + random(-wobble, wobble)];
+    const last = p.at(-1);
+
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1) p.push(point);
+  }
+
+  // Past either end, continue in a straight line
+  const at = (i: number): Point => {
+    if (i < 0) return [2 * p[0][0] - p[1][0], 2 * p[0][1] - p[1][1]];
+    if (i >= p.length) return [2 * p[p.length - 1][0] - p[p.length - 2][0], 2 * p[p.length - 1][1] - p[p.length - 2][1]];
+    return p[i];
+  };
+
+  let path = `M${xy(p[0])}`;
+
+  for (let i = 0; i < p.length - 1; i++) {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+
+    // Square roots of the segment lengths
+    const d1 = Math.sqrt(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
+    const d2 = Math.sqrt(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]));
+    const d3 = Math.sqrt(Math.hypot(p3[0] - p2[0], p3[1] - p2[1]));
+
+    const control1 = [0, 1].map(
+      (k) => (d1 * d1 * p2[k] - d2 * d2 * p0[k] + (2 * d1 * d1 + 3 * d1 * d2 + d2 * d2) * p1[k]) / (3 * d1 * (d1 + d2)),
+    ) as Point;
+    const control2 = [0, 1].map(
+      (k) => (d3 * d3 * p1[k] - d2 * d2 * p3[k] + (2 * d3 * d3 + 3 * d3 * d2 + d2 * d2) * p2[k]) / (3 * d3 * (d3 + d2)),
+    ) as Point;
+
+    path += ` C${xy(control1)} ${xy(control2)} ${xy(p2)}`;
+  }
+
+  return path;
+}
+
+// Seeded random numbers (mulberry32), so a post keeps its shape whenever the line is redrawn
+function seededRandom(seed: string) {
+  let state = 0;
+  for (const char of seed) state = (Math.imul(31, state) + char.charCodeAt(0)) | 0;
+
+  return (min: number, max: number) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return min + (((t ^ (t >>> 14)) >>> 0) / 4294967296) * (max - min);
+  };
+}
+
+// Points on a tilted oval around an element, going from angle `from` to angle `to` (radians,
+// where π/2 is the bottom). Coordinates are relative to `origin`.
+function loopAround(element: HTMLElement, origin: DOMRect, tilt: number, from: number, to: number): Point[] {
+  const rect = element.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2 - origin.left;
+  const centerY = rect.top + rect.height / 2 - origin.top;
+
+  // offsetWidth/offsetHeight are the element's size before any rotation
+  const radiusX = element.offsetWidth / 2 + 28;
+  const radiusY = element.offsetHeight / 2 + 12;
+
+  const points: Point[] = [];
+  const steps = Math.max(4, Math.ceil(Math.abs(to - from) / 0.4));
+
+  for (let i = 0; i <= steps; i++) {
+    const angle = from + ((to - from) * i) / steps;
+    const x = radiusX * Math.cos(angle);
+    const y = radiusY * Math.sin(angle);
+
+    points.push([
+      centerX + x * Math.cos(tilt) - y * Math.sin(tilt),
+      centerY + x * Math.sin(tilt) + y * Math.cos(tilt),
+    ]);
+  }
+
+  return points;
+}
+
+// Where on the tag loop's left end the line starts: its top left, heading up and to the right
+const TAIL_ANGLE = (-3 * Math.PI) / 4;
+
+// Points on a circle going clockwise from angle `from` to angle `to` (radians, where π/2 is the
+// bottom). The straight top and bottom of the tag's pill come from joining two of these.
+function arc([centerX, centerY]: Point, radius: number, from: number, to: number): Point[] {
+  const steps = Math.ceil(Math.abs(to - from) / 0.3);
+  const points: Point[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const angle = steps === 0 ? from : from + ((to - from) * i) / steps;
+    points.push([centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle)]);
+  }
+
+  return points;
+}
+
+// A cursive loop-de-loop in a line heading right at height `y`, curling out to `side` (-1 above,
+// 1 below). Like a cursive "l", the line dips past `x`, swings round a tall teardrop, and comes
+// back up across itself at an angle, carrying on just past the far side of the line.
+const LOOP_DE_LOOP_SHAPE: Point[] = [
+  [-0.2, 0],
+  [0.6, 0.25],
+  [0.95, 1.1],
+  [0.35, 1.95],
+  [-0.6, 1.3],
+  [-0.35, 0.25],
+  [0.3, -0.35],
+  [1.4, -0.25],
+];
+
+function loopDeLoop([x, y]: Point, side: number, radius: number): Point[] {
+  return LOOP_DE_LOOP_SHAPE.map(([dx, dy]) => [x + dx * radius, y + side * dy * radius]);
+}
+
+// Pen-drawn icons for the video button, in a 20 × 20 box. Replay is a circle going clockwise
+// from the right, nearly all the way round, with an arrowhead at its end near the top. The
+// arrowhead's arms open either side of the line, one into the circle and one out of it, so
+// neither lies along it.
+const PLAY_ICON = "M5.2 3.4 L16.1 10.3 L5.5 16.7 Z";
+const PAUSE_ICON = "M6.4 3.8 L6.8 16.2 M13.6 4.1 L13.2 15.9";
+const REPLAY_ICON = "M16.9 11.8 A7 7 0 1 1 13.6 4.4 M10 7.2 L13.6 4.4 L11.5 0.5";
+
+// A video with pen-drawn controls under it: play/pause, and a wobbly line that grows as it
+// plays, ending in a tick at the playhead. Click or drag along the line to seek.
+function Video({ src }: { src: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [ended, setEnded] = useState(false);
+
+  // The line's wobble is fixed per video. It's drawn across a 100 × 16 box that stretches to fit.
+  const random = seededRandom(src);
+  const track = sketch(
+    [[0, 8], ...[20, 40, 60, 80].map((x): Point => [x, 8 + random(-4, 4)]), [100, 8]],
+    src,
+  );
+
+  useEffect(() => {
+    const video = videoRef.current!;
+    const controls = controlsRef.current!;
+    const trackElement = controls.querySelector<HTMLElement>(".video-track")!;
+
+    // Points along the line, in its 100 × 16 box, so the tick can follow its height and slope
+    const path = trackElement.querySelector("path")!;
+    const length = path.getTotalLength();
+    const samples = Array.from({ length: 101 }, (_, i) => path.getPointAtLength((length * i) / 100));
+
+    // Set the progress and the tick's position straight on the element every frame, rather than re-rendering
+    let frame = 0;
+
+    const update = () => {
+      const progress = video.duration ? video.currentTime / video.duration : 0;
+
+      // The samples on either side of the playhead, by x
+      const x = progress * 100;
+      const after = Math.min(samples.length - 1, Math.max(1, samples.findIndex((point) => point.x >= x)));
+      const before = samples[after - 1];
+      const next = samples[after];
+      const t = Math.min(1, Math.max(0, (x - before.x) / (next.x - before.x)));
+      const y = before.y + (next.y - before.y) * t;
+
+      // The box is stretched to the track's size, so convert to pixels before taking the angle
+      const scaleX = trackElement.clientWidth / 100;
+      const scaleY = trackElement.clientHeight / 16;
+      const angle = Math.atan2((next.y - before.y) * scaleY, (next.x - before.x) * scaleX);
+
+      controls.style.setProperty("--progress", String(progress));
+      controls.style.setProperty("--tick-y", `${(y - 8) * scaleY}px`);
+      controls.style.setProperty("--tick-angle", `${angle}rad`);
+
+      frame = requestAnimationFrame(update);
+    };
+
+    update();
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  function seek(event: React.PointerEvent<HTMLDivElement>) {
+    const video = videoRef.current!;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+
+    if (video.duration) video.currentTime = fraction * video.duration;
+  }
+
+  return (
+    <div className="video">
+      <video
+        ref={videoRef}
+        src={src}
+        preload="metadata"
+        playsInline
+        onPlay={() => {
+          setPlaying(true);
+          setEnded(false);
+        }}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setEnded(true)}
+        onSeeking={(event) => setEnded(event.currentTarget.ended)}
+      />
+
+      <div ref={controlsRef} className="video-controls">
+        <button
+          type="button"
+          aria-label={playing ? "Pause" : ended ? "Replay" : "Play"}
+          onClick={() => {
+            const video = videoRef.current!;
+            if (video.paused) video.play();
+            else video.pause();
+          }}
+          className="video-toggle"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d={playing ? PAUSE_ICON : ended ? REPLAY_ICON : PLAY_ICON} />
+          </svg>
+        </button>
+
+        <div
+          role="slider"
+          aria-label="Seek"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="video-track"
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            seek(event);
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(event);
+          }}
+        >
+          <svg viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">
+            <path d={track} vectorEffect="non-scaling-stroke" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatDate(date: Date) {
+  return date.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit", timeZone: "UTC" });
+}
+
+export default function Timeline({ posts }: { posts: Post[] }) {
+  const [tag, setTag] = useState<string | null>(null);
+  const [pillTag, setPillTag] = useState<string | null>(null);
+  const [lines, setLines] = useState<Lines | null>(null);
+  const visiblePosts = tag ? posts.filter((post) => post.tags.includes(tag)) : posts;
+
+  // A new line for every visit; the line is only drawn in the browser, so this never reaches the HTML
+  const [visitSeed] = useState(() => Math.floor(Math.random() * 2 ** 30) + 1);
+
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const leadRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLHeadingElement>(null);
+  const tagRef = useRef<HTMLSpanElement>(null);
+  const postsRef = useRef<HTMLOListElement>(null);
+  const mainLineRef = useRef<SVGPathElement>(null);
+
+  // How long the line takes to draw itself in; null until it starts
+  const [drawDuration, setDrawDuration] = useState<number | null>(null);
+  const hasLine = lines !== null;
+
+  // Once the media has loaded and the line has its final shape, draw it in at a steady pen speed
+  useEffect(() => {
+    if (!hasLine) return;
+
+    let frame = 0;
+
+    const startDrawing = () => {
+      const length = mainLineRef.current!.getTotalLength();
+
+      // Two frames, so the browser has painted the undrawn line before it starts to transition
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setDrawDuration(Math.max(1.5, length / PEN_SPEED)));
+      });
+    };
+
+    if (document.readyState === "complete") startDrawing();
+    else window.addEventListener("load", startDrawing, { once: true });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("load", startDrawing);
+    };
+  }, [hasLine]);
+
+  // Restore the filter from the URL (?tag=winter). This runs after hydration because the page is static.
+  useEffect(() => {
+    const urlTag = new URLSearchParams(location.search).get("tag");
+
+    if (urlTag) {
+      setTag(urlTag);
+      setPillTag(urlTag);
+    }
+  }, []);
+
+  // Draw the line from where everything actually is, and again whenever something changes size
+  // (media loading, filtering)
+  useLayoutEffect(() => {
+    const timeline = timelineRef.current!;
+    const label = tagRef.current!;
+
+    function draw() {
+      const origin = timeline.getBoundingClientRect();
+
+      // The tag's loop is a pill, so its round left end is the same circle whatever the tag is.
+      // The tag's left edge and height never change, so neither does that circle.
+      const labelRect = label.getBoundingClientRect();
+      const capRadius = labelRect.height / 2 + 12;
+      const capY = labelRect.top + labelRect.height / 2 - origin.top;
+      const leftCap: Point = [labelRect.left - origin.left + capRadius - 28, capY];
+      const rightCap: Point = [labelRect.right - origin.left - capRadius + 28, capY];
+
+      // The line starts at a tail on the top left of that circle, heading up and to the right.
+      // The tag's loop carries on from there in the same direction, so they read as one stroke.
+      const tail = arc(leftCap, capRadius, TAIL_ANGLE, TAIL_ANGLE)[0];
+      const heading: Point = [-Math.sin(TAIL_ANGLE), Math.cos(TAIL_ANGLE)];
+
+      // From the tail, curve down into the bottom of the name, loop round the left and over the
+      // top, then down its right side, crossing the incoming line
+      const nameLoop = loopAround(nameRef.current!, origin, NAME_TILT, Math.PI / 2, 2 * Math.PI + 0.45);
+      const [entry] = nameLoop;
+      const points: Point[] = [tail, [tail[0] - heading[0] * 20, tail[1] - heading[1] * 20], ...nameLoop];
+
+      // The picked tag gets its own loop out of the tail, ending in an × that clears it
+      let tagMark: Lines["tagMark"] = null;
+
+      if (pillTag) {
+        // From the tail round the top of the left end, along the top, round the right end, and
+        // back along the bottom, stopping short of the tail so the × stays clear of the main line
+        // The top and bottom bow out a little, like a hand-drawn pill
+        const middleX = (leftCap[0] + rightCap[0]) / 2;
+
+        const loop: Point[] = [
+          ...arc(leftCap, capRadius, TAIL_ANGLE, -Math.PI / 2),
+          [middleX, capY - capRadius - 4],
+          ...arc(rightCap, capRadius, -Math.PI / 2, Math.PI / 2),
+          [middleX, capY + capRadius + 4],
+          ...arc(leftCap, capRadius, Math.PI / 2, Math.PI - 0.8),
+        ];
+        const [before, last] = loop.slice(-2);
+
+        const length = Math.hypot(last[0] - before[0], last[1] - before[1]);
+        const direction: Point = [(last[0] - before[0]) / length, (last[1] - before[1]) / length];
+        const across: Point = [-direction[1], direction[0]];
+
+        const end: Point = [last[0] + direction[0] * 18, last[1] + direction[1] * 18];
+        const crossAt: Point = [last[0] + direction[0] * 6, last[1] + direction[1] * 6];
+
+        // A short stroke across the end of the loop, bowed slightly like a quick pen flick
+        const crossStart: Point = [crossAt[0] - across[0] * 16, crossAt[1] - across[1] * 16];
+        const crossEnd: Point = [crossAt[0] + across[0] * 16, crossAt[1] + across[1] * 16];
+        const bow: Point = [crossAt[0] + direction[0] * 3, crossAt[1] + direction[1] * 3];
+
+        tagMark = {
+          loop: sketch([...loop, end], `${visitSeed}:tag`),
+          cross: `M${xy(crossStart)} Q${xy(bow)} ${xy(crossEnd)}`,
+          crossAt,
+        };
+      }
+
+      // Weave between the posts: under the first, over the second, and so on, crossing through
+      // the gap between each pair. Each post gets its own random dips, and now and then a loop-de-loop.
+      const items = [...postsRef.current!.children].map((item, i) => {
+        const rect = item.getBoundingClientRect();
+        return {
+          id: visiblePosts[i].id,
+          left: rect.left - origin.left,
+          right: rect.right - origin.left,
+          top: rect.top - origin.top,
+          bottom: rect.bottom - origin.top,
+        };
+      });
+
+      if (items.length > 0) {
+        points.push([items[0].left - 44, (items[0].top + items[0].bottom) / 2]);
+      }
+
+      items.forEach((item, i) => {
+        const random = seededRandom(`${visitSeed}:${item.id}`);
+        const under = i % 2 === 0;
+        const y = under ? item.bottom + random(28, 64) : item.top - random(36, 72);
+
+        // Only the two ends: a point in between makes a dimple
+        const run: Point[] = [
+          [item.left - random(0, 24), y + random(-6, 6)],
+          [item.right + random(0, 24), y + random(-6, 6)],
+        ];
+
+        if (random(0, 1) < LOOP_DE_LOOP_CHANCE) {
+          const x = item.left + (item.right - item.left) * random(0.3, 0.7);
+          run.splice(1, 0, ...loopDeLoop([x, y], under ? 1 : -1, random(26, 34)));
+        }
+
+        points.push(...run);
+
+        // Cross through the gap after the post, even after the last one. Each stretch of the curve
+        // bends according to the points on either side of it, so this keeps the run around this post
+        // the same whatever follows it (filtering shouldn't make it jump). The gap between posts is
+        // always the same, so this needs nothing from the next post.
+        points.push([item.right + POST_GAP * random(0.35, 0.65), (item.top + item.bottom) / 2 + random(-40, 40)]);
+
+        if (i === items.length - 1) points.push([origin.width, (item.top + item.bottom) / 2]);
+      });
+
+      if (items.length === 0) points.push([origin.width, entry[1]]);
+
+      setLines({ main: sketch(points, `${visitSeed}:line`), tagMark });
+    }
+
+    draw();
+
+    const observer = new ResizeObserver(draw);
+    observer.observe(timeline);
+    observer.observe(leadRef.current!);
+    observer.observe(label);
+    observer.observe(postsRef.current!);
+
+    return () => observer.disconnect();
+  }, [tag, pillTag]);
+
+  function selectTag(newTag: string | null) {
+    setTag(newTag);
+    if (newTag) setPillTag(newTag);
+
+    history.replaceState(null, "", newTag ? `?tag=${encodeURIComponent(newTag)}` : location.pathname);
+    document.querySelector("main")?.scrollTo({ left: 0 });
+  }
+
+  return (
+    <div ref={timelineRef} className="timeline">
+      <svg className="line" aria-hidden="true">
+        {lines && (
+          <path
+            ref={mainLineRef}
+            d={lines.main}
+            pathLength={1}
+            className={`main-line ${drawDuration === null ? "" : "is-drawn"}`}
+            style={drawDuration === null ? undefined : { transitionDuration: `${drawDuration}s` }}
+          />
+        )}
+
+        {/* The loop draws in, then the cross; they undraw in reverse, and the tag goes once the loop is gone */}
+        {lines?.tagMark && (
+          <g className={`tag-mark ${tag ? "is-shown" : ""}`}>
+            <path
+              d={lines.tagMark.loop}
+              pathLength={1}
+              className="tag-loop"
+              onTransitionEnd={() => {
+                if (!tag) setPillTag(null);
+              }}
+            />
+            <path d={lines.tagMark.cross} pathLength={1} className="tag-cross" />
+          </g>
+        )}
+      </svg>
+
+      {lines?.tagMark && (
+        <button
+          type="button"
+          inert={!tag}
+          aria-label={`Clear #${pillTag}`}
+          onClick={() => selectTag(null)}
+          className="tag-clear"
+          style={{ left: lines.tagMark.crossAt[0], top: lines.tagMark.crossAt[1] }}
+        />
+      )}
+
+      <div ref={leadRef} className="lead">
+        <h1 ref={nameRef} className="name">
+          by.jero
+        </h1>
+
+        {/* Always there so the tail can be measured; it keeps the last tag while the loop undraws */}
+        <span ref={tagRef} className={`tag-label ${tag ? "is-shown" : ""}`}>
+          {pillTag && `#${pillTag}`}
+        </span>
+      </div>
+
+      <ol ref={postsRef} className="posts">
+        {visiblePosts.map((post) => (
+          <li key={post.id} className="post">
+            <div className="media">
+              {post.media.map((src) =>
+                /\.(mp4|webm|mov)$/i.test(src) ? (
+                  <Video key={src} src={src} />
+                ) : (
+                  <img key={src} src={src} alt="" />
+                ),
+              )}
+            </div>
+
+            {post.caption && <p className="caption">{post.caption}</p>}
+
+            <ul className="tags">
+              <li>
+                <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
+              </li>
+
+              {post.tags.map((postTag) => (
+                <li key={postTag}>
+                  <button type="button" onClick={() => selectTag(postTag)}>
+                    #{postTag}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
