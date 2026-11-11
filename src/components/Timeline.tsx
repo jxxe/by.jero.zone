@@ -363,6 +363,10 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     }
   }, []);
 
+  useEffect(() => {
+    document.title = tag ? `by.jero #${tag}` : "by.jero";
+  }, [tag]);
+
   // Draw the line from where everything actually is, and again whenever something changes size
   // (media loading, filtering)
   useLayoutEffect(() => {
