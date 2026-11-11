@@ -280,21 +280,19 @@ main {
 }
 
 .caption {
+  max-width: 48ch;
   margin: 14px 0 0;
+  text-wrap: pretty;
 }
 
-/* The date, then the tags, on one line */
+/* The date, then the tags, on one line above the media */
 .tags {
   display: flex;
   flex-wrap: wrap;
   gap: 0 14px;
-  margin: 14px 0 0;
+  margin: 0 0 10px;
   padding: 0;
   list-style: none;
-
-  .caption + & {
-    margin-top: 2px;
-  }
 
   /* A wobbly pen underline, drawn in from the left on hover */
   button {

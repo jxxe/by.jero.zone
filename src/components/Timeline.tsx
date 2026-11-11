@@ -283,8 +283,11 @@ function Video({ src }: { src: string }) {
   );
 }
 
+// Dates are calendar days stored as UTC midnight, so read them back in UTC: in any local time
+// zone behind UTC, the local date would be the day before.
 function formatDate(date: Date) {
-  return date.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit", timeZone: "UTC" });
+  const year = String(date.getUTCFullYear()).slice(-2);
+  return `${date.getUTCMonth() + 1}/${date.getUTCDate()}/${year}`;
 }
 
 export default function Timeline({ posts }: { posts: Post[] }) {
@@ -528,18 +531,6 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       <ol ref={postsRef} className="posts">
         {visiblePosts.map((post) => (
           <li key={post.id} className="post">
-            <div className="media">
-              {post.media.map((src) =>
-                /\.(mp4|webm|mov)$/i.test(src) ? (
-                  <Video key={src} src={src} />
-                ) : (
-                  <img key={src} src={src} alt="" />
-                ),
-              )}
-            </div>
-
-            {post.caption && <p className="caption">{post.caption}</p>}
-
             <ul className="tags">
               <li>
                 <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
@@ -553,6 +544,18 @@ export default function Timeline({ posts }: { posts: Post[] }) {
                 </li>
               ))}
             </ul>
+
+            <div className="media">
+              {post.media.map((src) =>
+                /\.(mp4|webm|mov)$/i.test(src) ? (
+                  <Video key={src} src={src} />
+                ) : (
+                  <img key={src} src={src} alt="" />
+                ),
+              )}
+            </div>
+
+            {post.caption && <p className="caption">{post.caption}</p>}
           </li>
         ))}
       </ol>

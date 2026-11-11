@@ -4,7 +4,7 @@ import Timeline from "../components/Timeline";
 import "../styles.css";
 
 const posts = (await getCollection("posts")).sort(
-  (a, b) => a.data.date.getTime() - b.data.date.getTime(),
+  (a, b) => b.data.date.getTime() - a.data.date.getTime(),
 );
 ---
 
