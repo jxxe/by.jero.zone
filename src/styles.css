@@ -26,6 +26,11 @@ body {
   font-synthesis: none;
 }
 
+::selection {
+  background: var(--ink);
+  color: var(--paper);
+}
+
 button {
   padding: 0;
   border: 0;
