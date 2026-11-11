@@ -22,9 +22,6 @@ const NAME_TILT = (-28 * Math.PI) / 180;
 // How fast the line draws itself in when the page loads, in pixels per second
 const PEN_SPEED = 2000;
 
-// The gap between posts, matching .posts in the CSS
-const POST_GAP = 160;
-
 // How often a post gets a loop-de-loop in the line
 const LOOP_DE_LOOP_CHANCE = 0.2;
 
@@ -139,9 +136,10 @@ function arc([centerX, centerY]: Point, radius: number, from: number, to: number
   return points;
 }
 
-// A cursive loop-de-loop in a line heading right at height `y`, curling out to `side` (-1 above,
-// 1 below). Like a cursive "l", the line dips past `x`, swings round a tall teardrop, and comes
-// back up across itself at an angle, carrying on just past the far side of the line.
+// A cursive loop-de-loop in a line heading across at height `y` (`direction` 1 to the right, -1 to
+// the left), curling out to `side` (-1 above, 1 below). Like a cursive "l", the line dips past `x`,
+// swings round a tall teardrop, and comes back up across itself at an angle, carrying on just past
+// the far side of the line.
 const LOOP_DE_LOOP_SHAPE: Point[] = [
   [-0.2, 0],
   [0.6, 0.25],
@@ -153,8 +151,8 @@ const LOOP_DE_LOOP_SHAPE: Point[] = [
   [1.4, -0.25],
 ];
 
-function loopDeLoop([x, y]: Point, side: number, radius: number): Point[] {
-  return LOOP_DE_LOOP_SHAPE.map(([dx, dy]) => [x + dx * radius, y + side * dy * radius]);
+function loopDeLoop([x, y]: Point, direction: number, side: number, radius: number): Point[] {
+  return LOOP_DE_LOOP_SHAPE.map(([dx, dy]) => [x + direction * dx * radius, y + side * dy * radius]);
 }
 
 // Pen-drawn icons for the video button, in a 20 × 20 box. Replay is a circle going clockwise
@@ -409,8 +407,15 @@ export default function Timeline({ posts }: { posts: Post[] }) {
         };
       }
 
+      // On narrow screens the posts run down the page (see the CSS), and so does the line
+      const postsStyle = getComputedStyle(postsRef.current!);
+      const vertical = postsStyle.flexDirection === "column";
+      const gap = parseFloat(postsStyle.rowGap);
+
       // Weave between the posts: under the first, over the second, and so on, crossing through
       // the gap between each pair. Each post gets its own random dips, and now and then a loop-de-loop.
+      // Down the page, the line weaves the same way through the margins: right of the first post,
+      // left of the second, and so on.
       const items = [...postsRef.current!.children].map((item, i) => {
         const rect = item.getBoundingClientRect();
         return {
@@ -423,12 +428,47 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       });
 
       if (items.length > 0) {
-        points.push([items[0].left - 44, (items[0].top + items[0].bottom) / 2]);
+        points.push(
+          vertical
+            ? [(items[0].left + items[0].right) / 2, items[0].top - 44]
+            : [items[0].left - 44, (items[0].top + items[0].bottom) / 2],
+        );
       }
 
       items.forEach((item, i) => {
         const random = seededRandom(`${visitSeed}:${item.id}`);
         const under = i % 2 === 0;
+
+        if (vertical) {
+          const x = under ? item.right + random(14, 24) : item.left - random(14, 24);
+          const top = item.top - random(0, 16);
+          const bottom = item.bottom + random(0, 16);
+
+          // Just in from the run above and below it, so the line turns into the margin before it gets
+          // there; swinging in at an angle, it would bow out past the edge of the screen
+          const inward = under ? -10 : 10;
+
+          points.push(
+            [x + inward, top - 28],
+            [x + random(-4, 4), top],
+            [x + random(-4, 4), bottom],
+            [x + inward, bottom + 28],
+          );
+
+          // The margins are too narrow for a loop-de-loop, so it goes in the gap after the post,
+          // as the line crosses to the other side
+          const crossing: Point = [(item.left + item.right) / 2 + random(-40, 40), item.bottom + gap * random(0.42, 0.58)];
+
+          if (random(0, 1) < LOOP_DE_LOOP_CHANCE) {
+            points.push(...loopDeLoop(crossing, under ? -1 : 1, random(0, 1) < 0.5 ? -1 : 1, random(18, 22)));
+          } else {
+            points.push(crossing);
+          }
+
+          if (i === items.length - 1) points.push([crossing[0], origin.height]);
+          return;
+        }
+
         const y = under ? item.bottom + random(28, 64) : item.top - random(36, 72);
 
         // Only the two ends: a point in between makes a dimple
@@ -439,7 +479,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
         if (random(0, 1) < LOOP_DE_LOOP_CHANCE) {
           const x = item.left + (item.right - item.left) * random(0.3, 0.7);
-          run.splice(1, 0, ...loopDeLoop([x, y], under ? 1 : -1, random(26, 34)));
+          run.splice(1, 0, ...loopDeLoop([x, y], 1, under ? 1 : -1, random(26, 34)));
         }
 
         points.push(...run);
@@ -448,12 +488,12 @@ export default function Timeline({ posts }: { posts: Post[] }) {
         // bends according to the points on either side of it, so this keeps the run around this post
         // the same whatever follows it (filtering shouldn't make it jump). The gap between posts is
         // always the same, so this needs nothing from the next post.
-        points.push([item.right + POST_GAP * random(0.35, 0.65), (item.top + item.bottom) / 2 + random(-40, 40)]);
+        points.push([item.right + gap * random(0.35, 0.65), (item.top + item.bottom) / 2 + random(-40, 40)]);
 
         if (i === items.length - 1) points.push([origin.width, (item.top + item.bottom) / 2]);
       });
 
-      if (items.length === 0) points.push([origin.width, entry[1]]);
+      if (items.length === 0) points.push(vertical ? [entry[0], origin.height] : [origin.width, entry[1]]);
 
       setLines({ main: sketch(points, `${visitSeed}:line`), tagMark });
     }
@@ -475,6 +515,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
     history.replaceState(null, "", newTag ? `?tag=${encodeURIComponent(newTag)}` : location.pathname);
     document.querySelector("main")?.scrollTo({ left: 0 });
+    window.scrollTo({ top: 0 });
   }
 
   return (

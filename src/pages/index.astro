@@ -24,10 +24,12 @@ const posts = (await getCollection("posts")).sort(
     <script>
       const main = document.querySelector("main")!;
 
-      // Turn vertical wheel scrolling into horizontal scrolling; sideways trackpad swipes work as usual
+      // Turn vertical wheel scrolling into horizontal scrolling; sideways trackpad swipes work as usual.
+      // On narrow screens the timeline runs down the page instead, so leave scrolling alone.
       main.addEventListener(
         "wheel",
         (event) => {
+          if (getComputedStyle(main).overflowX !== "auto") return;
           if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
 
           event.preventDefault();

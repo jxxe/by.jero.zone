@@ -285,6 +285,68 @@ main {
   text-wrap: pretty;
 }
 
+/* On narrow screens the timeline runs down the page, and each post's media swipes sideways.
+   The line weaves down through the margins either side of the posts. */
+@media (max-width: 640px) {
+  main {
+    display: block;
+    min-height: 0;
+    overflow-x: clip;
+  }
+
+  .timeline {
+    flex-direction: column;
+    align-items: stretch;
+    width: auto;
+    padding: 0 0 120px;
+  }
+
+  .lead {
+    align-self: flex-start;
+    padding: 48px 0 0 64px;
+  }
+
+  .tag-label {
+    top: 40px;
+    left: calc(100% + 64px);
+  }
+
+  .posts {
+    flex-direction: column;
+    gap: 144px;
+    align-items: stretch;
+    margin: 136px 0 0;
+    padding: 0 44px;
+  }
+
+  .post {
+    width: auto;
+    min-width: 0;
+  }
+
+  /* The next picture peeks in from the side, so it's clear there's more to swipe to */
+  .media {
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    > * {
+      flex: none;
+      max-width: 100%;
+    }
+
+    &:has(> :nth-child(2)) > * {
+      max-width: 85%;
+    }
+
+    img,
+    video {
+      max-width: 100%;
+      height: auto;
+      max-height: 24rem;
+    }
+  }
+}
+
 /* The date, then the tags, on one line above the media */
 .tags {
   display: flex;
