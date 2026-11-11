@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+echo "==> Node $(node --version), npm $(npm --version)"
+
+# npm ci reinstalls from package-lock.json; it takes a few seconds even when warm.
+echo "==> npm ci"
+time npm ci --no-audit --no-fund --no-update-notifier
