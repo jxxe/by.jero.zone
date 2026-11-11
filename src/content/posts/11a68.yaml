@@ -1,5 +1,5 @@
 date: 2023-02-05
-caption: Website redesign!
+caption: Website redesign! Protected posts are encrypted at build-time and decrypted on the client. Posts are encrypted with a key that is itself encrypted, so posts can have multiple combinations that can be individually revoked.
 tags: []
 media:
   - /media/11a68.jpg
