@@ -4,6 +4,7 @@ type Post = {
   id: string;
   date: Date;
   caption?: string;
+  url?: string;
   tags: string[];
   media: string[];
 };
@@ -162,6 +163,9 @@ const PAUSE_ICON = "M6.4 3.8 L6.8 16.2 M13.6 4.1 L13.2 15.9";
 const SPEAKER_ICON = "M2.3 7.6 L5.9 7.3 L10.6 3.4 L10.9 16.5 L6.2 12.8 L2.5 12.6 Z";
 const WAVE_ICONS = ["M13.7 7.4 Q15.5 10.1 13.9 12.8", "M16.1 5.1 Q19.4 10.3 16.3 15.2"];
 const SLASH_ICON = "M2.1 2.8 L17.6 17.4";
+
+// A pen-drawn arrow pointing up and to the right, after a post's link, in a 12 × 12 box
+const LINK_ARROW_ICON = "M1.8 10.3 L10.1 1.9 M3.6 1.7 L10.1 1.9 L10.3 8.2";
 
 // A video with pen-drawn controls under it: play/pause, a wobbly line that grows as it plays,
 // ending in a tick at the playhead, and mute/unmute. Click or drag along the line to seek.
@@ -601,6 +605,17 @@ export default function Timeline({ posts }: { posts: Post[] }) {
                   </button>
                 </li>
               ))}
+
+              {post.url && (
+                <li>
+                  <a href={post.url}>
+                    {new URL(post.url).hostname.replace(/^www\./, "")}
+                    <svg viewBox="0 0 12 12" aria-hidden="true" className="link-arrow">
+                      <path d={LINK_ARROW_ICON} />
+                    </svg>
+                  </a>
+                </li>
+              )}
             </ul>
 
             <div className="media">
