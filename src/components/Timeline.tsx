@@ -13,7 +13,9 @@ type Post = {
 type Point = [number, number];
 
 type Lines = {
+  // The line across the first screen, which draws itself in, and the rest of it, which appears once it has
   main: string;
+  rest: string;
   // The loop around the picked tag, the stroke that crosses its end into an ×, and where that × is
   tagMark: { loop: string; cross: string; crossAt: Point } | null;
 };
@@ -366,6 +368,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
   // How long the line takes to draw itself in; null until it starts
   const [drawDuration, setDrawDuration] = useState<number | null>(null);
+  const [drawnIn, setDrawnIn] = useState(false);
   const hasLine = lines !== null;
 
   // Once the media has loaded and the line has its final shape, draw it in at a steady pen speed
@@ -584,7 +587,23 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
       if (items.length === 0) points.push(vertical ? [entry[0], origin.height] : [origin.width, entry[1]]);
 
-      setLines({ main: sketch(points, `${visitSeed}:line`), tagMark });
+      // Safari dashes a whole path again whenever any part of it repaints, and drawing in needs a dash,
+      // so a dashed line the length of the timeline makes scrolling stutter. Only the stretch across the
+      // first screen draws in; the rest is a separate path, cut from the same curve so there's no seam.
+      const [move, ...curves] = sketch(points, `${visitSeed}:line`).split(" C");
+
+      const offscreen = curves.findIndex((curve) => {
+        const [x, y] = curve.split(" ").slice(-2).map(Number);
+        return vertical ? y > innerHeight + 100 : x > innerWidth + 100;
+      });
+      const split = offscreen === -1 ? curves.length : offscreen + 1;
+      const splitAt = curves[split - 1].split(" ").slice(-2).join(" ");
+
+      setLines({
+        main: [move, ...curves.slice(0, split)].join(" C"),
+        rest: split < curves.length ? `M${splitAt} C${curves.slice(split).join(" C")}` : "",
+        tagMark,
+      });
     }
 
     draw();
@@ -611,13 +630,17 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     <div ref={timelineRef} className="timeline">
       <svg className="line" aria-hidden="true">
         {lines && (
-          <path
-            ref={mainLineRef}
-            d={lines.main}
-            pathLength={1}
-            className={`main-line ${drawDuration === null ? "" : "is-drawn"}`}
-            style={drawDuration === null ? undefined : { transitionDuration: `${drawDuration}s` }}
-          />
+          <>
+            <path
+              ref={mainLineRef}
+              d={lines.main}
+              pathLength={1}
+              className={`main-line ${drawDuration === null ? "" : "is-drawn"} ${drawnIn ? "is-done" : ""}`}
+              style={drawDuration === null ? undefined : { transitionDuration: `${drawDuration}s` }}
+              onTransitionEnd={() => setDrawnIn(true)}
+            />
+            <path d={lines.rest} className="main-line-rest" />
+          </>
         )}
 
         {/* The loop draws in, then the cross; they undraw in reverse, and the tag goes once the loop is gone */}

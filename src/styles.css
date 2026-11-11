@@ -84,8 +84,33 @@ main {
     stroke-dashoffset: 0;
   }
 
+  /* Once it's drawn in, drop the dash: Safari dashes a whole path again every time any part of it
+     repaints. Without motion there's no transition to wait for. */
+  &.is-done {
+    stroke-dasharray: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     transition: none;
+
+    &.is-drawn {
+      stroke-dasharray: none;
+    }
+  }
+}
+
+/* The rest of the line, past the first screen, appears once the first stretch has drawn in */
+.main-line-rest {
+  visibility: hidden;
+}
+
+.main-line.is-done + .main-line-rest {
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-line.is-drawn + .main-line-rest {
+    visibility: visible;
   }
 }
 
