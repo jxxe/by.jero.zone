@@ -1,6 +1,6 @@
 date: 2024-07-10
 caption: "A driver’s license component made entirely with Tailwind and HTML for my “skeuomorphish” website. It uses mix-blend-mode: multiply for the transparent photo, scale to stretch text, and ?raw to import the SVGs as-is."
-tags: []
+tags: [personal-website, skeuomorphism]
 media:
   - /media/96d9a.jpg
   - /media/96d9a-2.mp4
