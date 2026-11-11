@@ -1,0 +1,4 @@
+# Cloudflare serves these headers with the static files. Everything under /_astro/ has a content
+# hash in its name, so browsers can keep it forever instead of rechecking it on every visit.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
