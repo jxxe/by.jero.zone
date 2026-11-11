@@ -636,7 +636,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
                 <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
               </li>
 
-              {post.tags.map((postTag) => (
+              {[...post.tags].sort().map((postTag) => (
                 <li key={postTag}>
                   <button type="button" onClick={() => selectTag(postTag)}>
                     #{postTag}
