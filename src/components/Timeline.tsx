@@ -155,21 +155,22 @@ function loopDeLoop([x, y]: Point, direction: number, side: number, radius: numb
   return LOOP_DE_LOOP_SHAPE.map(([dx, dy]) => [x + direction * dx * radius, y + side * dy * radius]);
 }
 
-// Pen-drawn icons for the video button, in a 20 × 20 box. Replay is a circle going clockwise
-// from the right, nearly all the way round, with an arrowhead at its end near the top. The
-// arrowhead's arms open either side of the line, one into the circle and one out of it, so
-// neither lies along it.
+// Pen-drawn icons for the video buttons, in a 20 × 20 box. The speaker is a box with a cone, and
+// two sound waves to its right; when muted, the waves rub out and a slash draws across it.
 const PLAY_ICON = "M5.2 3.4 L16.1 10.3 L5.5 16.7 Z";
 const PAUSE_ICON = "M6.4 3.8 L6.8 16.2 M13.6 4.1 L13.2 15.9";
-const REPLAY_ICON = "M16.9 11.8 A7 7 0 1 1 13.6 4.4 M10 7.2 L13.6 4.4 L11.5 0.5";
+const SPEAKER_ICON = "M2.3 7.6 L5.9 7.3 L10.6 3.4 L10.9 16.5 L6.2 12.8 L2.5 12.6 Z";
+const WAVE_ICONS = ["M13.7 7.4 Q15.5 10.1 13.9 12.8", "M16.1 5.1 Q19.4 10.3 16.3 15.2"];
+const SLASH_ICON = "M2.1 2.8 L17.6 17.4";
 
-// A video with pen-drawn controls under it: play/pause, and a wobbly line that grows as it
-// plays, ending in a tick at the playhead. Click or drag along the line to seek.
+// A video with pen-drawn controls under it: play/pause, a wobbly line that grows as it plays,
+// ending in a tick at the playhead, and mute/unmute. Click or drag along the line to seek.
+// Videos play muted and on a loop as soon as they load.
 function Video({ src }: { src: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
-  const [ended, setEnded] = useState(false);
+  const [muted, setMuted] = useState(true);
 
   // The line's wobble is fixed per video. It's drawn across a 100 × 16 box that stretches to fit.
   const random = seededRandom(src);
@@ -182,6 +183,9 @@ function Video({ src }: { src: string }) {
     const video = videoRef.current!;
     const controls = controlsRef.current!;
     const trackElement = controls.querySelector<HTMLElement>(".video-track")!;
+
+    // Autoplay can start before the page hydrates, when there's no play listener yet to catch it
+    setPlaying(!video.paused);
 
     // Points along the line, in its 100 × 16 box, so the tick can follow its height and slope
     const path = trackElement.querySelector("path")!;
@@ -231,21 +235,18 @@ function Video({ src }: { src: string }) {
       <video
         ref={videoRef}
         src={src}
-        preload="metadata"
+        autoPlay
+        muted={muted}
+        loop
         playsInline
-        onPlay={() => {
-          setPlaying(true);
-          setEnded(false);
-        }}
+        onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onEnded={() => setEnded(true)}
-        onSeeking={(event) => setEnded(event.currentTarget.ended)}
       />
 
       <div ref={controlsRef} className="video-controls">
         <button
           type="button"
-          aria-label={playing ? "Pause" : ended ? "Replay" : "Play"}
+          aria-label={playing ? "Pause" : "Play"}
           onClick={() => {
             const video = videoRef.current!;
             if (video.paused) video.play();
@@ -254,7 +255,7 @@ function Video({ src }: { src: string }) {
           className="video-toggle"
         >
           <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d={playing ? PAUSE_ICON : ended ? REPLAY_ICON : PLAY_ICON} />
+            <path d={playing ? PAUSE_ICON : PLAY_ICON} />
           </svg>
         </button>
 
@@ -276,6 +277,22 @@ function Video({ src }: { src: string }) {
             <path d={track} vectorEffect="non-scaling-stroke" />
           </svg>
         </div>
+
+        <button
+          type="button"
+          aria-label={muted ? "Unmute" : "Mute"}
+          onClick={() => setMuted(!muted)}
+          className="video-toggle video-mute"
+          data-muted={muted}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d={SPEAKER_ICON} />
+            {WAVE_ICONS.map((wave) => (
+              <path key={wave} d={wave} pathLength={1} className="video-wave" />
+            ))}
+            <path d={SLASH_ICON} pathLength={1} className="video-slash" />
+          </svg>
+        </button>
       </div>
     </div>
   );
