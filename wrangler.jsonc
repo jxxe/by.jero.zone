@@ -1,0 +1,9 @@
+// The site is fully static, so the Worker only serves the built files. Without this file,
+// `wrangler deploy` reconfigures the project with the Cloudflare adapter and rebuilds it.
+{
+  "name": "by-jero-zone",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}
