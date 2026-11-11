@@ -324,25 +324,19 @@ main {
     min-width: 0;
   }
 
-  /* The next picture peeks in from the side, so it's clear there's more to swipe to */
+  /* The pictures stack down the post, each the full width of it */
   .media {
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-direction: column;
+    align-items: stretch;
 
-    > * {
-      flex: none;
-      max-width: 100%;
-    }
-
-    &:has(> :nth-child(2)) > * {
-      max-width: 85%;
+    .video {
+      width: auto;
     }
 
     img,
     video {
-      max-width: 100%;
+      width: 100%;
       height: auto;
-      max-height: 24rem;
     }
   }
 }
