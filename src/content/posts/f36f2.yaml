@@ -1,0 +1,10 @@
+date: 2025-08-13
+caption: The dinosaur-themed website I made for the databases class I TA’d. You can query assignments with SQL, which all runs in the browser with Wasm SQLite. It deploys automatically to the CS department’s servers with SSH and rsync.
+url: https://cs.brown.edu/courses/csci1270/
+tags: [brown, avatars]
+media:
+  - /media/f36f2-3.mp4
+  - /media/f36f2.mp4
+  - /media/f36f2-4.jpg
+  - /media/f36f2-2.mp4
+  - /media/f36f2-5.jpg
