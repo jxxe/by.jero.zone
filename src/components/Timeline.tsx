@@ -608,7 +608,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
               {post.url && (
                 <li>
-                  <a href={post.url}>
+                  <a href={post.url} target="_blank" rel="noopener noreferrer">
                     {new URL(post.url).hostname.replace(/^www\./, "")}
                     <svg viewBox="0 0 12 12" aria-hidden="true" className="link-arrow">
                       <path d={LINK_ARROW_ICON} />
