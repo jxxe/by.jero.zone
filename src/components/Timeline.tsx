@@ -168,6 +168,11 @@ const SLASH_ICON = "M2.1 2.8 L17.6 17.4";
 // A pen-drawn arrow pointing up and to the right, after a post's link, in a 12 × 12 box
 const LINK_ARROW_ICON = "M1.8 10.3 L10.1 1.9 M3.6 1.7 L10.1 1.9 L10.3 8.2";
 
+// A pen-drawn arrow pointing left, back to the start, in a 32 × 32 box: the shaft is drawn
+// leftwards, then the head from top to bottom through its tip
+const BACK_SHAFT_ICON = "M28.4 16.6 Q16.8 15.4 4.2 16.1";
+const BACK_HEAD_ICON = "M12.6 7.9 L4.2 16.1 L13.1 24.4";
+
 // A video with pen-drawn controls under it: play/pause, a wobbly line that grows as it plays,
 // ending in a tick at the playhead, and mute/unmute. Click or drag along the line to seek.
 // Videos play muted and on a loop while they're on screen. They don't load until they're nearly
@@ -401,6 +406,31 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     document.title = tag ? `by.jero #${tag}` : "by.jero";
   }, [tag]);
 
+  // Once the timeline has scrolled a screen's width sideways (or on narrow screens, where it runs
+  // down the page, a screen's height down), an arrow back to the start draws in
+  const [scrolledAway, setScrolledAway] = useState(false);
+
+  useEffect(() => {
+    const main = document.querySelector("main")!;
+    const update = () => setScrolledAway(main.scrollLeft >= main.clientWidth || window.scrollY >= window.innerHeight);
+
+    update();
+    main.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("scroll", update, { passive: true });
+
+    return () => {
+      main.removeEventListener("scroll", update);
+      window.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  function scrollToStart() {
+    const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+    document.querySelector("main")!.scrollTo({ left: 0, behavior });
+    window.scrollTo({ top: 0, behavior });
+  }
+
   // Draw the line from where everything actually is, and again whenever something changes size
   // (media loading, filtering)
   useLayoutEffect(() => {
@@ -616,6 +646,19 @@ export default function Timeline({ posts }: { posts: Post[] }) {
           style={{ left: lines.tagMark.crossAt[0], top: lines.tagMark.crossAt[1] }}
         />
       )}
+
+      <button
+        type="button"
+        inert={!scrolledAway}
+        aria-label="Back to the start"
+        onClick={scrollToStart}
+        className={`back-to-start ${scrolledAway ? "is-shown" : ""}`}
+      >
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d={BACK_SHAFT_ICON} pathLength={1} className="back-shaft" />
+          <path d={BACK_HEAD_ICON} pathLength={1} className="back-head" />
+        </svg>
+      </button>
 
       <div ref={leadRef} className="lead">
         <h1 ref={nameRef} className="name">

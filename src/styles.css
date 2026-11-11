@@ -141,6 +141,56 @@ main {
   translate: -50% -50%;
 }
 
+/* Fixed in the top left, above the media. Like the tag loop, each stroke's gap is longer than the
+   path and the hidden dash ends just before it starts, so no dot of round cap shows. */
+.back-to-start {
+  position: fixed;
+  top: 20px;
+  left: 20px;
+  z-index: 2;
+  padding: 8px;
+
+  svg {
+    display: block;
+    width: 32px;
+    height: 32px;
+    overflow: visible;
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  path {
+    stroke-dasharray: 1 2;
+    stroke-dashoffset: 1.01;
+  }
+
+  /* Rubbing out runs backwards: the head, then the shaft */
+  .back-shaft {
+    transition: stroke-dashoffset 250ms ease-in 150ms;
+  }
+
+  .back-head {
+    transition: stroke-dashoffset 150ms ease-in;
+  }
+
+  &.is-shown {
+    path {
+      stroke-dashoffset: 0;
+    }
+
+    .back-shaft {
+      transition: stroke-dashoffset 300ms ease-out;
+    }
+
+    .back-head {
+      transition: stroke-dashoffset 250ms ease-out 300ms;
+    }
+  }
+}
+
 .lead {
   position: relative;
   display: flex;
@@ -351,6 +401,17 @@ main {
   .tag-label {
     top: 40px;
     left: calc(100% + 64px);
+  }
+
+  /* Points up, centred in the margin left of the posts so it stays clear of the pictures */
+  .back-to-start {
+    top: 12px;
+    left: 0;
+    padding: 6px;
+
+    svg {
+      rotate: 90deg;
+    }
   }
 
   .posts {
