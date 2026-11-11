@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Media } from "../media";
 
 type Post = {
   id: string;
@@ -6,7 +7,7 @@ type Post = {
   caption?: string;
   url?: string;
   tags: string[];
-  media: string[];
+  media: Media[];
 };
 
 type Point = [number, number];
@@ -169,10 +170,12 @@ const LINK_ARROW_ICON = "M1.8 10.3 L10.1 1.9 M3.6 1.7 L10.1 1.9 L10.3 8.2";
 
 // A video with pen-drawn controls under it: play/pause, a wobbly line that grows as it plays,
 // ending in a tick at the playhead, and mute/unmute. Click or drag along the line to seek.
-// Videos play muted and on a loop as soon as they load.
-function Video({ src }: { src: string }) {
+// Videos play muted and on a loop while they're on screen. They don't load until they're nearly
+// on screen, and pause when they leave it, unless they were paused by hand.
+function Video({ src, width, height }: { src: string; width: number; height: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
+  const pausedByHand = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
 
@@ -188,15 +191,13 @@ function Video({ src }: { src: string }) {
     const controls = controlsRef.current!;
     const trackElement = controls.querySelector<HTMLElement>(".video-track")!;
 
-    // Autoplay can start before the page hydrates, when there's no play listener yet to catch it
-    setPlaying(!video.paused);
-
     // Points along the line, in its 100 × 16 box, so the tick can follow its height and slope
     const path = trackElement.querySelector("path")!;
     const length = path.getTotalLength();
     const samples = Array.from({ length: 101 }, (_, i) => path.getPointAtLength((length * i) / 100));
 
-    // Set the progress and the tick's position straight on the element every frame, rather than re-rendering
+    // Set the progress and the tick's position straight on the element every frame while it plays,
+    // rather than re-rendering
     let frame = 0;
 
     const update = () => {
@@ -218,12 +219,41 @@ function Video({ src }: { src: string }) {
       controls.style.setProperty("--progress", String(progress));
       controls.style.setProperty("--tick-y", `${(y - 8) * scaleY}px`);
       controls.style.setProperty("--tick-angle", `${angle}rad`);
-
-      frame = requestAnimationFrame(update);
     };
 
+    const tick = () => {
+      update();
+      frame = requestAnimationFrame(tick);
+    };
+
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      update();
+    };
+
+    video.addEventListener("play", tick);
+    video.addEventListener("pause", stop);
+    video.addEventListener("seeked", update);
     update();
-    return () => cancelAnimationFrame(frame);
+
+    // Start a little before the video scrolls into view, so it has a moment to load. scrollMargin
+    // stretches the clip of the sideways-scrolling timeline too; browsers without it start on arrival.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) video.pause();
+        else if (!pausedByHand.current) video.play().catch(() => {});
+      },
+      { rootMargin: "50%", scrollMargin: "50%" } as IntersectionObserverInit,
+    );
+    observer.observe(video);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      video.removeEventListener("play", tick);
+      video.removeEventListener("pause", stop);
+      video.removeEventListener("seeked", update);
+    };
   }, []);
 
   function seek(event: React.PointerEvent<HTMLDivElement>) {
@@ -239,7 +269,9 @@ function Video({ src }: { src: string }) {
       <video
         ref={videoRef}
         src={src}
-        autoPlay
+        width={width}
+        height={height}
+        preload="none"
         muted={muted}
         loop
         playsInline
@@ -253,6 +285,8 @@ function Video({ src }: { src: string }) {
           aria-label={playing ? "Pause" : "Play"}
           onClick={() => {
             const video = videoRef.current!;
+            pausedByHand.current = !video.paused;
+
             if (video.paused) video.play();
             else video.pause();
           }}
@@ -595,7 +629,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       </div>
 
       <ol ref={postsRef} className="posts">
-        {visiblePosts.map((post) => (
+        {visiblePosts.map((post, postIndex) => (
           <li key={post.id} className="post">
             <ul className="tags">
               <li>
@@ -623,11 +657,23 @@ export default function Timeline({ posts }: { posts: Post[] }) {
             </ul>
 
             <div className="media">
-              {post.media.map((src) =>
-                /\.(mp4|webm|mov)$/i.test(src) ? (
-                  <Video key={src} src={src} />
+              {/* Pictures past the first post wait until they're nearly on screen. Their size is set
+                  up front, so nothing shifts (or redraws the line) as they arrive. */}
+              {post.media.map((media) =>
+                media.type === "video" ? (
+                  <Video key={media.src} src={media.src} width={media.width} height={media.height} />
                 ) : (
-                  <img key={src} src={src} alt="" />
+                  <img
+                    key={media.src}
+                    loading={postIndex === 0 ? "eager" : "lazy"}
+                    decoding="async"
+                    sizes={media.sizes}
+                    srcSet={media.srcSet}
+                    src={media.src}
+                    width={media.width}
+                    height={media.height}
+                    alt=""
+                  />
                 ),
               )}
             </div>

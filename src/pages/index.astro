@@ -1,10 +1,13 @@
 ---
 import { getCollection } from "astro:content";
 import Timeline from "../components/Timeline";
+import { resolveMedia } from "../media";
 import "../styles.css";
 
-const posts = (await getCollection("posts")).sort(
-  (a, b) => b.data.date.getTime() - a.data.date.getTime(),
+const posts = await Promise.all(
+  (await getCollection("posts"))
+    .sort((a, b) => b.data.date.getTime() - a.data.date.getTime())
+    .map(async (post) => ({ id: post.id, ...post.data, media: await Promise.all(post.data.media.map(resolveMedia)) })),
 );
 ---
 
@@ -22,7 +25,7 @@ const posts = (await getCollection("posts")).sort(
 
   <body>
     <main>
-      <Timeline client:load posts={posts.map((post) => ({ id: post.id, ...post.data }))} />
+      <Timeline client:load posts={posts} />
     </main>
 
     <script>
