@@ -13,9 +13,9 @@ type Post = {
 type Point = [number, number];
 
 type Lines = {
-  // The line across the first screen, which draws itself in, and the rest of it, which appears once it has
-  main: string;
-  rest: string;
+  // The line, in stretches (see STRETCH_LENGTH). The ones on the first screen draw themselves in, one
+  // after another, and the rest appear once they have.
+  stretches: { d: string; length: number; drawsIn: boolean }[];
   // The loop around the picked tag, the stroke that crosses its end into an ×, and where that × is
   tagMark: { loop: string; cross: string; crossAt: Point } | null;
 };
@@ -28,6 +28,11 @@ const PEN_SPEED = 2000;
 
 // How often a post gets a loop-de-loop in the line
 const LOOP_DE_LOOP_CHANCE = 0.2;
+
+// How long each stretch of the line is, in pixels along it. Each stretch gets the ink texture on its
+// own, and a browser works out the texture again for a whole stretch whenever any of it changes, as
+// it does every frame while the line draws in.
+const STRETCH_LENGTH = 400;
 
 const xy = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`;
 
@@ -492,7 +497,6 @@ export default function Timeline({ posts }: { posts: Post[] }) {
   const nameRef = useRef<HTMLHeadingElement>(null);
   const tagRef = useRef<HTMLSpanElement>(null);
   const postsRef = useRef<HTMLOListElement>(null);
-  const mainLineRef = useRef<SVGPathElement>(null);
 
   // How long the line takes to draw itself in; null until it starts
   const [drawDuration, setDrawDuration] = useState<number | null>(null);
@@ -506,7 +510,8 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     let frame = 0;
 
     const startDrawing = () => {
-      const length = mainLineRef.current!.getTotalLength();
+      const stretches = [...timelineRef.current!.querySelectorAll<SVGPathElement>(".main-line")];
+      const length = stretches.reduce((total, stretch) => total + stretch.getTotalLength(), 0);
 
       // Two frames, so the browser has painted the undrawn line before it starts to transition
       frame = requestAnimationFrame(() => {
@@ -724,24 +729,43 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
       if (items.length === 0) points.push(vertical ? [entry[0], origin.height] : [origin.width, entry[1]]);
 
-      // Safari dashes a whole path again whenever any part of it repaints, and drawing in needs a dash,
-      // so a dashed line the length of the timeline makes scrolling stutter. Only the stretch across the
-      // first screen draws in; the rest is a separate path, cut from the same curve so there's no seam.
+      // Cut the line into stretches, each starting a little before the last one ends: the ink texture
+      // thins a line towards its ends, and this way neither stretch's end shows where they meet.
       const line = sketch([...lineLeadIn, ...points], `${visitSeed}:line`, undefined, lineLeadIn.length);
       const [move, ...curves] = line.split(" C");
 
-      const offscreen = curves.findIndex((curve) => {
-        const [x, y] = curve.split(" ").slice(-2).map(Number);
-        return vertical ? y > innerHeight + 100 : x > innerWidth + 100;
-      });
-      const split = offscreen === -1 ? curves.length : offscreen + 1;
-      const splitAt = curves[split - 1].split(" ").slice(-2).join(" ");
+      // Where each curve starts, and then where the last one ends
+      const ends = [move.slice(1), ...curves].map((curve) => curve.split(" ").slice(-2).map(Number) as Point);
+      const distance = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-      setLines({
-        main: [move, ...curves.slice(0, split)].join(" C"),
-        rest: split < curves.length ? `M${splitAt} C${curves.slice(split).join(" C")}` : "",
-        tagMark,
-      });
+      // Safari dashes a whole path again whenever any part of it repaints, and drawing in needs a dash,
+      // so a dashed line the length of the timeline makes scrolling stutter. Only the stretches that
+      // start on the first screen draw in.
+      const screenEnd = (vertical ? innerHeight : innerWidth) + 100;
+      const stretches: Lines["stretches"] = [];
+
+      for (let start = 0; start < curves.length; ) {
+        let from = start;
+        while (from > 0 && distance(ends[from - 1], ends[start]) < 8) from--;
+
+        let stop = start;
+        let length = distance(ends[from], ends[start + 1]);
+
+        while (stop + 1 < curves.length && length < STRETCH_LENGTH) {
+          stop++;
+          length += distance(ends[stop], ends[stop + 1]);
+        }
+
+        stretches.push({
+          d: `M${xy(ends[from])} C${curves.slice(from, stop + 1).join(" C")}`,
+          length,
+          drawsIn: stretches.every((stretch) => stretch.drawsIn) && ends[start][vertical ? 1 : 0] < screenEnd,
+        });
+
+        start = stop + 1;
+      }
+
+      setLines({ stretches, tagMark });
     }
 
     draw();
@@ -764,37 +788,75 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     window.scrollTo({ top: 0 });
   }
 
+  // The stretches on the first screen draw in one after another, at a steady pen speed
+  const drawing = lines?.stretches.filter((stretch) => stretch.drawsIn) ?? [];
+  const drawingLength = drawing.reduce((total, stretch) => total + stretch.length, 0);
+
+  const stretches = lines?.stretches.map((stretch, i) => {
+    const ink = i === 0 ? "" : "ink";
+    if (!stretch.drawsIn) return <path key={i} d={stretch.d} className={`main-line-rest ${ink}`} />;
+
+    const before = drawing.slice(0, i).reduce((total, stretch) => total + stretch.length, 0);
+    const secondsPerPixel = (drawDuration ?? 0) / drawingLength;
+
+    return (
+      <path
+        key={i}
+        d={stretch.d}
+        pathLength={1}
+        className={`main-line ${drawDuration === null ? "" : "is-drawn"} ${drawnIn ? "is-done" : ""} ${ink}`}
+        style={{
+          transitionDuration: `${stretch.length * secondsPerPixel}s`,
+          transitionDelay: `${before * secondsPerPixel}s`,
+        }}
+        onTransitionEnd={i === drawing.length - 1 ? () => setDrawnIn(true) : undefined}
+      />
+    );
+  });
+
   return (
     <div ref={timelineRef} className="timeline">
       <svg className="line" aria-hidden="true">
-        {lines && (
-          <>
-            <path
-              ref={mainLineRef}
-              d={lines.main}
-              pathLength={1}
-              className={`main-line ${drawDuration === null ? "" : "is-drawn"} ${drawnIn ? "is-done" : ""}`}
-              style={drawDuration === null ? undefined : { transitionDuration: `${drawDuration}s` }}
-              onTransitionEnd={() => setDrawnIn(true)}
-            />
-            <path d={lines.rest} className="main-line-rest" />
-          </>
-        )}
+        {/* Ballpoint ink, for every pen line on the page. The line is blurred a touch, then cut back to a
+            hard edge at a threshold that wanders with fine noise, so its edges come out nibbled and its
+            width uneven, and here and there (where the coarser noise peaks) it thins almost to a skip,
+            like Biro Script's strokes. The noise is fixed to the page, so the texture stays put as a
+            line draws in. */}
+        <defs>
+          <filter id="ink" colorInterpolationFilters="sRGB">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="0.5" result="soft" />
+            <feTurbulence type="fractalNoise" baseFrequency="0.4" numOctaves={2} seed={4} />
+            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="grain" />
+            <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves={2} seed={9} />
+            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 8 0 0 -4.6" result="skips" />
+            <feComposite in="grain" in2="skips" operator="arithmetic" k2={0.6} k3={0.2} k4={0.07} result="threshold" />
+            <feComposite in="soft" in2="threshold" operator="arithmetic" k2={3.5} k3={-3.5} result="ink" />
+            <feFlood floodColor="currentColor" />
+            <feComposite in2="ink" operator="in" />
+          </filter>
+        </defs>
 
-        {/* The loop draws in, then the cross; they undraw in reverse, and the tag goes once the loop is gone */}
-        {lines?.tagMark && (
-          <g className={`tag-mark ${tag ? "is-shown" : ""}`}>
-            <path
-              d={lines.tagMark.loop}
-              pathLength={1}
-              className="tag-loop"
-              onTransitionEnd={() => {
-                if (!tag) setPillTag(null);
-              }}
-            />
-            <path d={lines.tagMark.cross} pathLength={1} className="tag-cross" />
-          </g>
-        )}
+        {/* The first stretch and the tag's loop share their ink, so they join without a seam */}
+        <g className="ink">
+          {stretches?.[0]}
+
+          {/* The loop draws in, then the cross; they undraw in reverse, and the tag goes once the loop is gone */}
+          {lines?.tagMark && (
+            <g className={`tag-mark ${tag ? "is-shown" : ""}`}>
+              <path
+                d={lines.tagMark.loop}
+                pathLength={1}
+                className="tag-loop"
+                onTransitionEnd={() => {
+                  if (!tag) setPillTag(null);
+                }}
+              />
+              <path d={lines.tagMark.cross} pathLength={1} className="tag-cross" />
+            </g>
+          )}
+        </g>
+
+        {stretches?.slice(1)}
       </svg>
 
       {lines?.tagMark && (
