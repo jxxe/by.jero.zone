@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Media } from "../media";
 
 type Post = {
@@ -33,6 +33,10 @@ const LOOP_DE_LOOP_CHANCE = 0.2;
 // own, and a browser works out the texture again for a whole stretch whenever any of it changes, as
 // it does every frame while the line draws in.
 const STRETCH_LENGTH = 400;
+
+// The size of the ink texture's repeating tile, in pixels. Its noise frequencies (0.4 and 0.06) must
+// each fit a whole number of times across it, or the tile shows seams.
+const INK_TILE = 250;
 
 const xy = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`;
 
@@ -77,12 +81,17 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
     return p[i];
   };
 
-  // Trace the Catmull-Rom curve every pixel or so
-  const fine: Point[] = [p[0]];
-  let fineStart = 0;
+  // Trace the Catmull-Rom curve every pixel or so, and walk along that, taking a point every
+  // TRACE_STEP, so the blur reaches the same distance everywhere. The fine trace isn't kept: across
+  // the whole timeline it's over a hundred thousand points, and collecting them takes longer than
+  // the rest of this.
+  const trace: Point[] = [p[0]];
+  let previous = p[0];
+  let travelled = 0;
+  let travelledToStart = 0;
 
   for (let i = 0; i < p.length - 1; i++) {
-    if (i === pStart) fineStart = fine.length - 1;
+    if (i === pStart) travelledToStart = travelled;
 
     const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
 
@@ -105,31 +114,21 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
     const steps = Math.max(1, Math.ceil(hull));
 
     for (let step = 1; step <= steps; step++) {
-      fine.push(bezierAt(p1, control1, control2, p2, step / steps));
+      const point = bezierAt(p1, control1, control2, p2, step / steps);
+      const length = distance(previous, point);
+
+      while (travelled + length >= TRACE_STEP * trace.length) {
+        const t = (TRACE_STEP * trace.length - travelled) / length;
+        trace.push([previous[0] + (point[0] - previous[0]) * t, previous[1] + (point[1] - previous[1]) * t]);
+      }
+
+      travelled += length;
+      previous = point;
     }
-  }
-
-  // Then walk along it, taking a point every TRACE_STEP, so the blur reaches the same distance everywhere
-  const trace: Point[] = [fine[0]];
-  let travelled = 0;
-  let travelledToStart = 0;
-
-  for (let i = 1; i < fine.length; i++) {
-    if (i - 1 === fineStart) travelledToStart = travelled;
-
-    const [from, to] = [fine[i - 1], fine[i]];
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-
-    while (travelled + length >= TRACE_STEP * trace.length) {
-      const t = (TRACE_STEP * trace.length - travelled) / length;
-      trace.push([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
-    }
-
-    travelled += length;
   }
 
   // Finish exactly at the end, without a sliver of a step just before it
-  const end = fine[fine.length - 1];
+  const end = previous;
   const beforeEnd = trace[trace.length - 1];
 
   if (trace.length > 1 && Math.hypot(end[0] - beforeEnd[0], end[1] - beforeEnd[1]) < TRACE_STEP / 2) trace.pop();
@@ -139,19 +138,31 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
   // where they are and keep their direction, and strokes that meet there still join up.
   const last = trace.length - 1;
 
+  // The blur's weights depend only on how wide it is, so they're worked out once for each width
+  const weightsByBlur = new Map<number, number[]>();
+
   const smooth = trace.map((point, i): Point => {
     const blur = Math.min(smoothing, (Math.min(i, last - i) * TRACE_STEP) / 3);
     const reach = Math.min(Math.ceil((3 * blur) / TRACE_STEP), i, last - i);
     if (reach === 0) return point;
 
-    let [x, y, total] = [0, 0, 0];
+    let weights = weightsByBlur.get(blur);
+
+    if (!weights) {
+      weights = [];
+      for (let k = -reach; k <= reach; k++) weights.push(Math.exp(-((k * TRACE_STEP) ** 2) / (2 * blur ** 2)));
+      weightsByBlur.set(blur, weights);
+    }
+
+    let x = 0;
+    let y = 0;
+    let total = 0;
 
     for (let k = -reach; k <= reach; k++) {
-      const [px, py] = trace[i + k];
-      const weight = Math.exp(-((k * TRACE_STEP) ** 2) / (2 * blur ** 2));
+      const weight = weights[k + reach];
 
-      x += px * weight;
-      y += py * weight;
+      x += trace[i + k][0] * weight;
+      y += trace[i + k][1] * weight;
       total += weight;
     }
 
@@ -179,11 +190,10 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
   };
 
   const fits = (i: number, j: number) => {
-    const curve = curveBetween(i, j);
+    const [p0, p1, p2, p3] = curveBetween(i, j);
 
     for (let m = i + 1; m < j; m++) {
-      const [x, y] = bezierAt(...curve, (m - i) / (j - i));
-      if (Math.hypot(x - smooth[m][0], y - smooth[m][1]) > TRACE_TOLERANCE) return false;
+      if (distance(bezierAt(p0, p1, p2, p3, (m - i) / (j - i)), smooth[m]) > TRACE_TOLERANCE) return false;
     }
 
     return true;
@@ -193,12 +203,29 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
   let path = `M${xy(smooth[traceStart])}`;
 
   for (let i = traceStart; i < last; ) {
-    let j = Math.min(last, i + 1);
-    while (j < last && fits(i, Math.min(last, j + 4))) j = Math.min(last, j + 4);
+    // How far one curve from here can reach: double the reach until a curve no longer fits, then
+    // narrow down between the furthest that fit and the nearest that didn't. Checking every few
+    // points in turn instead takes most of a second on a line as long as the timeline's.
+    let fit = i + 1;
+    let tooFar = 0;
 
-    const [, control1, control2, next] = curveBetween(i, j);
+    for (let reach = 4; fit < last && !tooFar; reach *= 2) {
+      const j = Math.min(last, i + reach);
+
+      if (fits(i, j)) fit = j;
+      else tooFar = j;
+    }
+
+    while (tooFar - fit > 1) {
+      const middle = Math.floor((fit + tooFar) / 2);
+
+      if (fits(i, middle)) fit = middle;
+      else tooFar = middle;
+    }
+
+    const [, control1, control2, next] = curveBetween(i, fit);
     path += ` C${xy(control1)} ${xy(control2)} ${xy(next)}`;
-    i = j;
+    i = fit;
   }
 
   return path;
@@ -207,10 +234,14 @@ function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
 // The point a fraction `t` of the way along a cubic Bézier curve
 function bezierAt(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
   const u = 1 - t;
+  const [w0, w1, w2, w3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
 
-  return [0, 1].map(
-    (k) => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k],
-  ) as Point;
+  return [w0 * p0[0] + w1 * p1[0] + w2 * p2[0] + w3 * p3[0], w0 * p0[1] + w1 * p1[1] + w2 * p2[1] + w3 * p3[1]];
+}
+
+// Math.hypot is several times slower, and sketch() measures a lot of distances
+function distance(a: Point, b: Point) {
+  return Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2);
 }
 
 // Seeded random numbers (mulberry32), so a post keeps its shape whenever the line is redrawn
@@ -319,12 +350,11 @@ function Video({ src, width, height }: { src: string; width: number; height: num
 
   // The line's wobble is fixed per video. It's drawn across a 100 × 16 box that stretches to fit, so
   // it's smoothed less than lines drawn in pixels, or the stretch would flatten its wobble out.
-  const random = seededRandom(src);
-  const track = sketch(
-    [[0, 8], ...[20, 40, 60, 80].map((x): Point => [x, 8 + random(-4, 4)]), [100, 8]],
-    src,
-    4,
-  );
+  // It's worked out once, not on every play, pause, and mute.
+  const track = useMemo(() => {
+    const random = seededRandom(src);
+    return sketch([[0, 8], ...[20, 40, 60, 80].map((x): Point => [x, 8 + random(-4, 4)]), [100, 8]], src, 4);
+  }, [src]);
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -736,7 +766,6 @@ export default function Timeline({ posts }: { posts: Post[] }) {
 
       // Where each curve starts, and then where the last one ends
       const ends = [move.slice(1), ...curves].map((curve) => curve.split(" ").slice(-2).map(Number) as Point);
-      const distance = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
       // Safari dashes a whole path again whenever any part of it repaints, and drawing in needs a dash,
       // so a dashed line the length of the timeline makes scrolling stutter. Only the stretches that
@@ -768,13 +797,30 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       setLines({ stretches, tagMark });
     }
 
-    draw();
+    // The observer reports every size as soon as it starts watching, so only redraw when one has
+    // actually changed since the line was last drawn: working out the line takes a while
+    const watched = [timeline, leadRef.current!, label, postsRef.current!];
 
-    const observer = new ResizeObserver(draw);
-    observer.observe(timeline);
-    observer.observe(leadRef.current!);
-    observer.observe(label);
-    observer.observe(postsRef.current!);
+    const sizes = () =>
+      watched
+        .map((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return `${width} ${height}`;
+        })
+        .join();
+
+    draw();
+    let drawnAt = sizes();
+
+    const observer = new ResizeObserver(() => {
+      const now = sizes();
+      if (now === drawnAt) return;
+
+      drawnAt = now;
+      draw();
+    });
+
+    for (const element of watched) observer.observe(element);
 
     return () => observer.disconnect();
   }, [tag, pillTag]);
@@ -821,15 +867,40 @@ export default function Timeline({ posts }: { posts: Post[] }) {
             hard edge at a threshold that wanders with fine noise, so its edges come out nibbled and its
             width uneven, and here and there (where the coarser noise peaks) it thins almost to a skip,
             like Biro Script's strokes. The noise is fixed to the page, so the texture stays put as a
-            line draws in. */}
+            line draws in.
+
+            Working out noise is slow, and a filter works it out again for every bit of line it paints,
+            which made scrolling stutter. So the threshold is worked out once, for a tile that repeats
+            seamlessly (stitchTiles, with each noise's frequency a whole number of times across it), and
+            a pattern tiles it across the page. The browser keeps the pattern's tile, and the ink filter
+            reads the tiled threshold off a rect filled with it. */}
         <defs>
+          <filter
+            id="ink-threshold"
+            x={0}
+            y={0}
+            width={INK_TILE}
+            height={INK_TILE}
+            filterUnits="userSpaceOnUse"
+            colorInterpolationFilters="sRGB"
+          >
+            <feTurbulence type="fractalNoise" baseFrequency="0.4" numOctaves={2} seed={4} stitchTiles="stitch" />
+            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="grain" />
+            <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves={2} seed={9} stitchTiles="stitch" />
+            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 8 0 0 -4.6" result="skips" />
+            <feComposite in="grain" in2="skips" operator="arithmetic" k2={0.6} k3={0.2} k4={0.07} />
+          </filter>
+
+          <pattern id="ink-threshold-tile" width={INK_TILE} height={INK_TILE} patternUnits="userSpaceOnUse">
+            <rect width={INK_TILE} height={INK_TILE} filter="url(#ink-threshold)" />
+          </pattern>
+
+          {/* Far bigger than the timeline gets, so it covers wherever the filter is used */}
+          <rect id="ink-threshold-page" x={-1000} y={-1000} width={1e6} height={1e6} fill="url(#ink-threshold-tile)" />
+
           <filter id="ink" colorInterpolationFilters="sRGB">
             <feGaussianBlur in="SourceAlpha" stdDeviation="0.5" result="soft" />
-            <feTurbulence type="fractalNoise" baseFrequency="0.4" numOctaves={2} seed={4} />
-            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="grain" />
-            <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves={2} seed={9} />
-            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 8 0 0 -4.6" result="skips" />
-            <feComposite in="grain" in2="skips" operator="arithmetic" k2={0.6} k3={0.2} k4={0.07} result="threshold" />
+            <feImage href="#ink-threshold-page" result="threshold" />
             <feComposite in="soft" in2="threshold" operator="arithmetic" k2={3.5} k3={-3.5} result="ink" />
             <feFlood floodColor="currentColor" />
             <feComposite in2="ink" operator="in" />
