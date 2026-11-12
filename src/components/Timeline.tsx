@@ -31,25 +31,38 @@ const LOOP_DE_LOOP_CHANCE = 0.2;
 
 const xy = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`;
 
-// A smooth pen stroke through the points, with a slight hand wobble. It's a centripetal
-// Catmull-Rom curve, which doesn't overshoot into bumps or cusps where the points are
-// unevenly spaced (like a tight loop followed by a long run). The seed keeps the wobble
-// the same between redraws.
-function sketch(points: Point[], seed: string) {
+// How finely a pen stroke is traced while smoothing it, and how far its final curves can stray from
+// the smoothed trace, in pixels
+const TRACE_STEP = 2;
+const TRACE_TOLERANCE = 0.25;
+
+// A fluid pen stroke near the points, with a slight hand wobble. It starts as a centripetal
+// Catmull-Rom curve through them, which doesn't overshoot into bumps or cusps where the points are
+// unevenly spaced (like a tight loop followed by a long run). That still bends sharply at some points,
+// so it's then traced and blurred along its length, which rounds every bend off the way a hand
+// carries a pen through it. `smoothing` is how far along the stroke that reaches. The seed keeps the
+// wobble the same between redraws.
+//
+// The points before `start` are a lead-in: the stroke is smoothed as if it came from there, but only
+// drawn from `start`. Two strokes that meet end to end, each led in by the other, curve into one another
+// the way a single stroke would.
+function sketch(points: Point[], seed: string, smoothing = 14, start = 0) {
   const random = seededRandom(seed);
   const p: Point[] = [];
+  let pStart = 0;
 
-  // The first and last points stay exact, so strokes start and end where they're meant to (joining
-  // up, or reaching an edge). Closely spaced points (round a tight curve) wobble less, so the curve
-  // doesn't come out dented.
+  // The first and last points, and the lead-in, stay exact, so strokes start and end where they're
+  // meant to (joining up, or reaching an edge). Closely spaced points (round a tight curve) wobble
+  // less, so the curve doesn't come out dented.
   for (const [i, [x, y]] of points.entries()) {
     const previous = points[i - 1];
-    const isEnd = i === 0 || i === points.length - 1;
-    const wobble = isEnd ? 0 : Math.min(1.5, Math.hypot(x - previous[0], y - previous[1]) * 0.06);
+    const exact = i <= start || i === points.length - 1;
+    const wobble = exact ? 0 : Math.min(1.5, Math.hypot(x - previous[0], y - previous[1]) * 0.06);
     const point: Point = [x + random(-wobble, wobble), y + random(-wobble, wobble)];
     const last = p.at(-1);
 
     if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1) p.push(point);
+    if (i === start) pStart = p.length - 1;
   }
 
   // Past either end, continue in a straight line
@@ -59,9 +72,13 @@ function sketch(points: Point[], seed: string) {
     return p[i];
   };
 
-  let path = `M${xy(p[0])}`;
+  // Trace the Catmull-Rom curve every pixel or so
+  const fine: Point[] = [p[0]];
+  let fineStart = 0;
 
   for (let i = 0; i < p.length - 1; i++) {
+    if (i === pStart) fineStart = fine.length - 1;
+
     const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
 
     // Square roots of the segment lengths
@@ -76,10 +93,119 @@ function sketch(points: Point[], seed: string) {
       (k) => (d3 * d3 * p1[k] - d2 * d2 * p3[k] + (2 * d3 * d3 + 3 * d3 * d2 + d2 * d2) * p2[k]) / (3 * d3 * (d3 + d2)),
     ) as Point;
 
-    path += ` C${xy(control1)} ${xy(control2)} ${xy(p2)}`;
+    const hull =
+      Math.hypot(control1[0] - p1[0], control1[1] - p1[1]) +
+      Math.hypot(control2[0] - control1[0], control2[1] - control1[1]) +
+      Math.hypot(p2[0] - control2[0], p2[1] - control2[1]);
+    const steps = Math.max(1, Math.ceil(hull));
+
+    for (let step = 1; step <= steps; step++) {
+      fine.push(bezierAt(p1, control1, control2, p2, step / steps));
+    }
+  }
+
+  // Then walk along it, taking a point every TRACE_STEP, so the blur reaches the same distance everywhere
+  const trace: Point[] = [fine[0]];
+  let travelled = 0;
+  let travelledToStart = 0;
+
+  for (let i = 1; i < fine.length; i++) {
+    if (i - 1 === fineStart) travelledToStart = travelled;
+
+    const [from, to] = [fine[i - 1], fine[i]];
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+
+    while (travelled + length >= TRACE_STEP * trace.length) {
+      const t = (TRACE_STEP * trace.length - travelled) / length;
+      trace.push([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
+    }
+
+    travelled += length;
+  }
+
+  // Finish exactly at the end, without a sliver of a step just before it
+  const end = fine[fine.length - 1];
+  const beforeEnd = trace[trace.length - 1];
+
+  if (trace.length > 1 && Math.hypot(end[0] - beforeEnd[0], end[1] - beforeEnd[1]) < TRACE_STEP / 2) trace.pop();
+  trace.push(end);
+
+  // Blur the trace along its length. The blur fades out towards either end, so the ends stay exactly
+  // where they are and keep their direction, and strokes that meet there still join up.
+  const last = trace.length - 1;
+
+  const smooth = trace.map((point, i): Point => {
+    const blur = Math.min(smoothing, (Math.min(i, last - i) * TRACE_STEP) / 3);
+    const reach = Math.min(Math.ceil((3 * blur) / TRACE_STEP), i, last - i);
+    if (reach === 0) return point;
+
+    let [x, y, total] = [0, 0, 0];
+
+    for (let k = -reach; k <= reach; k++) {
+      const [px, py] = trace[i + k];
+      const weight = Math.exp(-((k * TRACE_STEP) ** 2) / (2 * blur ** 2));
+
+      x += px * weight;
+      y += py * weight;
+      total += weight;
+    }
+
+    return [x / total, y / total];
+  });
+
+  // Rebuild the smoothed trace from as few curves as keep within TRACE_TOLERANCE of it: long ones
+  // where it runs straight, short ones round tight turns
+  const direction = (i: number): Point => {
+    const [a, b] = [smooth[Math.max(0, i - 1)], smooth[Math.min(last, i + 1)]];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  };
+
+  const curveBetween = (i: number, j: number): [Point, Point, Point, Point] => {
+    const reachOut = ((j - i) * TRACE_STEP) / 3;
+    const [from, to] = [direction(i), direction(j)];
+
+    return [
+      smooth[i],
+      [smooth[i][0] + from[0] * reachOut, smooth[i][1] + from[1] * reachOut],
+      [smooth[j][0] - to[0] * reachOut, smooth[j][1] - to[1] * reachOut],
+      smooth[j],
+    ];
+  };
+
+  const fits = (i: number, j: number) => {
+    const curve = curveBetween(i, j);
+
+    for (let m = i + 1; m < j; m++) {
+      const [x, y] = bezierAt(...curve, (m - i) / (j - i));
+      if (Math.hypot(x - smooth[m][0], y - smooth[m][1]) > TRACE_TOLERANCE) return false;
+    }
+
+    return true;
+  };
+
+  const traceStart = Math.min(last, Math.round(travelledToStart / TRACE_STEP));
+  let path = `M${xy(smooth[traceStart])}`;
+
+  for (let i = traceStart; i < last; ) {
+    let j = Math.min(last, i + 1);
+    while (j < last && fits(i, Math.min(last, j + 4))) j = Math.min(last, j + 4);
+
+    const [, control1, control2, next] = curveBetween(i, j);
+    path += ` C${xy(control1)} ${xy(control2)} ${xy(next)}`;
+    i = j;
   }
 
   return path;
+}
+
+// The point a fraction `t` of the way along a cubic Bézier curve
+function bezierAt(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
+  const u = 1 - t;
+
+  return [0, 1].map(
+    (k) => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k],
+  ) as Point;
 }
 
 // Seeded random numbers (mulberry32), so a post keeps its shape whenever the line is redrawn
@@ -186,11 +312,13 @@ function Video({ src, width, height }: { src: string; width: number; height: num
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
 
-  // The line's wobble is fixed per video. It's drawn across a 100 × 16 box that stretches to fit.
+  // The line's wobble is fixed per video. It's drawn across a 100 × 16 box that stretches to fit, so
+  // it's smoothed less than lines drawn in pixels, or the stretch would flatten its wobble out.
   const random = seededRandom(src);
   const track = sketch(
     [[0, 8], ...[20, 40, 60, 80].map((x): Point => [x, 8 + random(-4, 4)]), [100, 8]],
     src,
+    4,
   );
 
   useEffect(() => {
@@ -462,6 +590,15 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       const [entry] = nameLoop;
       const points: Point[] = [tail, [tail[0] - heading[0] * 20, tail[1] - heading[1] * 20], ...nameLoop];
 
+      // Each is smoothed led in by the start of the other, so they curve into one another at the
+      // tail. The line is led in by the start of the tag's loop, round the top of its left end and
+      // along its top, whether or not the loop is there, so picking a tag doesn't move the line.
+      const lineLeadIn: Point[] = [
+        [leftCap[0] + 30, capY - capRadius - 2],
+        ...arc(leftCap, capRadius, -Math.PI / 2, TAIL_ANGLE).slice(0, -1),
+      ];
+      const loopLeadIn = points.slice(0, 4).reverse().slice(0, -1);
+
       // The picked tag gets its own loop out of the tail, ending in an × that clears it
       let tagMark: Lines["tagMark"] = null;
 
@@ -493,7 +630,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
         const bow: Point = [crossAt[0] + direction[0] * 3, crossAt[1] + direction[1] * 3];
 
         tagMark = {
-          loop: sketch([...loop, end], `${visitSeed}:tag`),
+          loop: sketch([...loopLeadIn, ...loop, end], `${visitSeed}:tag`, undefined, loopLeadIn.length),
           cross: `M${xy(crossStart)} Q${xy(bow)} ${xy(crossEnd)}`,
           crossAt,
         };
@@ -590,7 +727,8 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       // Safari dashes a whole path again whenever any part of it repaints, and drawing in needs a dash,
       // so a dashed line the length of the timeline makes scrolling stutter. Only the stretch across the
       // first screen draws in; the rest is a separate path, cut from the same curve so there's no seam.
-      const [move, ...curves] = sketch(points, `${visitSeed}:line`).split(" C");
+      const line = sketch([...lineLeadIn, ...points], `${visitSeed}:line`, undefined, lineLeadIn.length);
+      const [move, ...curves] = line.split(" C");
 
       const offscreen = curves.findIndex((curve) => {
         const [x, y] = curve.split(" ").slice(-2).map(Number);
