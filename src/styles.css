@@ -116,24 +116,14 @@ main {
   visibility: hidden;
 }
 
-.line:has(.main-line.is-done) .main-line-rest {
+.main-line.is-done + .main-line-rest {
   visibility: visible;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .line:has(.main-line.is-drawn) .main-line-rest {
+  .main-line.is-drawn + .main-line-rest {
     visibility: visible;
   }
-}
-
-/* Every pen line on the page is in ballpoint ink (the #ink filter, defined with the line) */
-.ink,
-.back-to-start svg,
-.video-controls svg,
-.video-track::after,
-.tags .link-arrow,
-.tags :is(button, a)::after {
-  filter: url("#ink");
 }
 
 /* The tag loop draws in, then the cross. Hiding runs the other way: the cross first, then the loop.
