@@ -31,6 +31,18 @@ body {
   color: var(--paper);
 }
 
+/* A pen-drawn text cursor, leaning 15° to hint at Biro Script's forward slant. The name is
+   tilted, so its cursor tilts with it instead. */
+.caption,
+.tags time,
+.tag-label {
+  cursor: url("./cursors/text.svg") 16 16, text;
+}
+
+.name {
+  cursor: url("./cursors/name-text.svg") 16 16, text;
+}
+
 button {
   padding: 0;
   border: 0;
