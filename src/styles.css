@@ -386,6 +386,11 @@ main {
   cursor: pointer;
   touch-action: none;
 
+  /* While dragging. The track captures the pointer, so this stays on even off the track. */
+  &:active {
+    cursor: grabbing;
+  }
+
   svg {
     position: absolute;
     inset: 0;
