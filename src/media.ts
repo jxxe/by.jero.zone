@@ -8,7 +8,7 @@ export type Media =
 
 // Posts list their media as /media/<file>, which lives in src/media so pictures go through Astro's
 // image pipeline and every file gets a hashed URL that can be cached forever
-const images = import.meta.glob<ImageMetadata>("./media/*.{jpg,jpeg,png}", { eager: true, import: "default" });
+const images = import.meta.glob<ImageMetadata>("./media/*.{jpg,jpeg,png,webp,gif}", { eager: true, import: "default" });
 const videos = import.meta.glob<string>("./media/*.{mp4,webm,mov}", { eager: true, query: "?url", import: "default" });
 
 // Matches the media height in styles.css (28rem). On phones, pictures are the width of the post instead.
