@@ -510,6 +510,14 @@ export default function Timeline({ posts }: { posts: Post[] }) {
   const [lines, setLines] = useState<Lines | null>(null);
   const visiblePosts = tag ? posts.filter((post) => post.tags.includes(tag)) : posts;
 
+  // Tags on only one post would filter down to just that post, so they aren't shown
+  const sharedTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const post of posts) for (const postTag of post.tags) counts.set(postTag, (counts.get(postTag) ?? 0) + 1);
+
+    return new Set([...counts].filter(([, count]) => count > 1).map(([postTag]) => postTag));
+  }, [posts]);
+
   // A new line for every visit; the line is only drawn in the browser, so this never reaches the HTML
   const [visitSeed] = useState(() => Math.floor(Math.random() * 2 ** 30) + 1);
 
@@ -886,13 +894,16 @@ export default function Timeline({ posts }: { posts: Post[] }) {
                 <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
               </li>
 
-              {[...post.tags].sort().map((postTag) => (
-                <li key={postTag}>
-                  <button type="button" onClick={() => selectTag(postTag)}>
-                    #{postTag}
-                  </button>
-                </li>
-              ))}
+              {post.tags
+                .filter((postTag) => sharedTags.has(postTag))
+                .sort()
+                .map((postTag) => (
+                  <li key={postTag}>
+                    <button type="button" onClick={() => selectTag(postTag)}>
+                      #{postTag}
+                    </button>
+                  </li>
+                ))}
 
               {post.url && (
                 <li>
