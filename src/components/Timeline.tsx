@@ -23,6 +23,14 @@ type Lines = {
 // Tilt of the name, matching its CSS rotate
 const NAME_TILT = (-28 * Math.PI) / 180;
 
+// When the filter changes, the posts fade out, change, and fade back in, while the line reshapes from
+// its old shape to its new one through this many points along it. FADE_MS matches the transition on
+// .posts in styles.css.
+const FADE_MS = 200;
+const MORPH_MS = 500;
+const MORPH_POINTS = 300;
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
 // How fast the line draws itself in when the page loads, in pixels per second
 const PEN_SPEED = 2000;
 
@@ -531,6 +539,13 @@ export default function Timeline({ posts }: { posts: Post[] }) {
   // How long the line takes to draw itself in; null until it starts
   const [drawDuration, setDrawDuration] = useState<number | null>(null);
   const [drawnIn, setDrawnIn] = useState(false);
+
+  // While the filter changes: whether the posts are faded out, and the line's shape before the change,
+  // so it can reshape from there. Each pick of a tag gets a number, so a later pick takes over from
+  // one still under way.
+  const [postsHidden, setPostsHidden] = useState(false);
+  const morphFrom = useRef<string | null>(null);
+  const pick = useRef(0);
   const hasLine = lines !== null;
 
   // Once the media has loaded and the line has its final shape, draw it in at a steady pen speed
@@ -589,11 +604,34 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     };
   }, []);
 
+  // Resolves once the timeline is back at the start, or has stopped short of it (say the reader
+  // scrolled the other way in the meantime). Not every browser has a scrollend event, so this
+  // watches the scroll position every frame instead.
   function scrollToStart() {
+    const main = document.querySelector("main")!;
     const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
-    document.querySelector("main")!.scrollTo({ left: 0, behavior });
+    main.scrollTo({ left: 0, behavior });
     window.scrollTo({ top: 0, behavior });
+
+    return new Promise<void>((resolve) => {
+      let position = "";
+      let stillFrames = 0;
+
+      const check = () => {
+        const now = `${main.scrollLeft} ${window.scrollY}`;
+        if (now === "0 0") return resolve();
+
+        // A smooth scroll can take a frame or two to get going, so only give up after a few still ones
+        stillFrames = now === position ? stillFrames + 1 : 0;
+        position = now;
+
+        if (stillFrames > 10) resolve();
+        else requestAnimationFrame(check);
+      };
+
+      check();
+    });
   }
 
   // Draw the line from where everything actually is, and again whenever something changes size
@@ -809,13 +847,108 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     return () => observer.disconnect();
   }, [tag, pillTag]);
 
-  function selectTag(newTag: string | null) {
+  // Reshape the line from its old shape to its new one as the filtered posts fade in. Both start the
+  // same way (round the name, and often on past the first post), so that stretch stays put, and only
+  // what comes after it changes: each is traced through the same number of points, and every point
+  // moves from where it was on the old line to where it is on the new one. Only the stretch across the
+  // first screen reshapes; the rest is past the edge of the screen, back at the start.
+  //
+  // The filter always redraws the line, so the old shape is let go of on the first redraw after it,
+  // even when the first screen's line came out the same.
+  useLayoutEffect(() => {
+    const from = morphFrom.current;
+    const path = mainLineRef.current;
+    if (!from || !path || !lines) return;
+
+    morphFrom.current = null;
+
+    const mainLine = lines.main;
+    if (from === mainLine) return;
+
+    const [fromMove, ...fromCurves] = from.split(" C");
+    const [toMove, ...toCurves] = mainLine.split(" C");
+    if (fromMove !== toMove) return;
+
+    let shared = 0;
+    while (shared < Math.min(fromCurves.length, toCurves.length) - 1 && fromCurves[shared] === toCurves[shared]) shared++;
+
+    const sharedPath = [toMove, ...toCurves.slice(0, shared)].join(" C");
+    const branch = shared === 0 ? toMove.slice(1) : toCurves[shared - 1].split(" ").slice(-2).join(" ");
+
+    // Measured on a hidden copy of the line, since only a path in the page can be measured everywhere
+    const pointsAlong = (curves: string[]) => {
+      const copy = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      copy.setAttribute("d", `M${branch} C${curves.slice(shared).join(" C")}`);
+      copy.style.visibility = "hidden";
+      path.parentNode!.appendChild(copy);
+
+      const length = copy.getTotalLength();
+      const points = Array.from({ length: MORPH_POINTS + 1 }, (_, i) => copy.getPointAtLength((length * i) / MORPH_POINTS));
+
+      copy.remove();
+      return points;
+    };
+
+    const before = pointsAlong(fromCurves);
+    const after = pointsAlong(toCurves);
+    const start = performance.now();
+    let frame = 0;
+    let written = "";
+
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / MORPH_MS);
+
+      if (t === 1) {
+        path.setAttribute("d", mainLine);
+        return;
+      }
+
+      const eased = easeOutCubic(t);
+      const points = before.map((point, i): Point => [
+        point.x + (after[i].x - point.x) * eased,
+        point.y + (after[i].y - point.y) * eased,
+      ]);
+
+      written = `${sharedPath} L${points.slice(1).map(xy).join(" L")}`;
+      path.setAttribute("d", written);
+      frame = requestAnimationFrame(step);
+    };
+
+    // The first step runs now, before the new shape is ever painted
+    step();
+
+    // If the line is redrawn partway through, stop. A redraw to a new shape has already replaced the
+    // reshaping one; otherwise (say the tag's loop went), put the shape it was heading for in its place.
+    return () => {
+      cancelAnimationFrame(frame);
+      if (path.getAttribute("d") === written) path.setAttribute("d", mainLine);
+    };
+  }, [lines]);
+
+  // Glide back to the start, fade the posts out, filter, and fade the filtered posts in as the line
+  // reshapes around them and the tag's loop draws in
+  async function selectTag(newTag: string | null) {
+    const thisPick = ++pick.current;
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    await scrollToStart();
+    if (thisPick !== pick.current) return;
+
+    // If the scroll stopped short, finish it, so the filtered posts start at the start
+    document.querySelector("main")!.scrollTo({ left: 0 });
+    window.scrollTo({ top: 0 });
+
+    setPostsHidden(true);
+    await new Promise((resolve) => setTimeout(resolve, reduceMotion ? 0 : FADE_MS));
+    if (thisPick !== pick.current) return;
+
+    morphFrom.current = reduceMotion ? null : (mainLineRef.current?.getAttribute("d") ?? null);
+
     setTag(newTag);
     if (newTag) setPillTag(newTag);
+    setPostsHidden(false);
 
     history.replaceState(null, "", newTag ? `?tag=${encodeURIComponent(newTag)}` : location.pathname);
-    document.querySelector("main")?.scrollTo({ left: 0 });
-    window.scrollTo({ top: 0 });
   }
 
   return (
@@ -886,7 +1019,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
         </span>
       </div>
 
-      <ol ref={postsRef} className="posts">
+      <ol ref={postsRef} className={`posts ${postsHidden ? "is-hidden" : ""}`}>
         {visiblePosts.map((post, postIndex) => (
           <li key={post.id} className="post">
             <ul className="tags">
