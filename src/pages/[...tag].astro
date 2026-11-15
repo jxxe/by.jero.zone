@@ -4,6 +4,15 @@ import Timeline from "../components/Timeline";
 import { resolveMedia } from "../media";
 import "../styles.css";
 
+// The timeline is at /, and filtered to a tag at /<tag>. Each is its own page, already filtered, so
+// a tag link opens without every post showing first.
+export async function getStaticPaths() {
+  const tags = new Set((await getCollection("posts")).flatMap((post) => post.data.tags));
+  return [{ params: { tag: undefined } }, ...[...tags].map((tag) => ({ params: { tag } }))];
+}
+
+const tag = Astro.params.tag ?? null;
+
 const posts = await Promise.all(
   (await getCollection("posts"))
     .sort((a, b) => b.data.date.getTime() - a.data.date.getTime())
@@ -20,12 +29,18 @@ const posts = await Promise.all(
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preload" href="/fonts/biro-script.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/reenie-beanie.woff2" as="font" type="font/woff2" crossorigin />
-    <title>by.jero</title>
+    <title>{tag ? `by.jero #${tag}` : "by.jero"}</title>
+
+    <!-- Tags used to be at /?tag=<tag> -->
+    <script is:inline>
+      const oldTag = new URLSearchParams(location.search).get("tag");
+      if (oldTag) location.replace(`/${encodeURIComponent(oldTag)}`);
+    </script>
   </head>
 
   <body>
     <main>
-      <Timeline client:load posts={posts} />
+      <Timeline client:load posts={posts} initialTag={tag} />
     </main>
 
     <script>

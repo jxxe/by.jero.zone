@@ -512,9 +512,10 @@ function formatDate(date: Date) {
   return `${date.getUTCMonth() + 1}/${date.getUTCDate()}/${year}`;
 }
 
-export default function Timeline({ posts }: { posts: Post[] }) {
-  const [tag, setTag] = useState<string | null>(null);
-  const [pillTag, setPillTag] = useState<string | null>(null);
+// The page at /<tag> starts filtered to that tag (see pages/[...tag].astro)
+export default function Timeline({ posts, initialTag }: { posts: Post[]; initialTag: string | null }) {
+  const [tag, setTag] = useState(initialTag);
+  const [pillTag, setPillTag] = useState(initialTag);
   const [lines, setLines] = useState<Lines | null>(null);
   const visiblePosts = tag ? posts.filter((post) => post.tags.includes(tag)) : posts;
 
@@ -571,16 +572,6 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       window.removeEventListener("load", startDrawing);
     };
   }, [hasLine]);
-
-  // Restore the filter from the URL (?tag=winter). This runs after hydration because the page is static.
-  useEffect(() => {
-    const urlTag = new URLSearchParams(location.search).get("tag");
-
-    if (urlTag) {
-      setTag(urlTag);
-      setPillTag(urlTag);
-    }
-  }, []);
 
   useEffect(() => {
     document.title = tag ? `by.jero #${tag}` : "by.jero";
@@ -948,7 +939,7 @@ export default function Timeline({ posts }: { posts: Post[] }) {
     if (newTag) setPillTag(newTag);
     setPostsHidden(false);
 
-    history.replaceState(null, "", newTag ? `?tag=${encodeURIComponent(newTag)}` : location.pathname);
+    history.replaceState(null, "", newTag ? `/${encodeURIComponent(newTag)}` : "/");
   }
 
   return (
