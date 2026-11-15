@@ -52,14 +52,26 @@ button {
   cursor: pointer;
 }
 
+/* The page only scrolls sideways, so don't let it bounce up and down either */
+html {
+  overscroll-behavior-y: none;
+}
+
+/* Exactly a screen tall: whatever runs past the top or bottom (a long caption, the line) is cut off
+   rather than making the page scroll */
 main {
   display: flex;
-  align-items: center;
-  min-height: 100vh;
+  height: 100vh;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
+:root {
+  --posts-top: 206px;
+}
+
+/* Placed so the middle of the pictures is the middle of the screen, whatever posts are showing */
 .timeline {
   position: relative;
   display: flex;
@@ -67,7 +79,8 @@ main {
   align-items: flex-start;
   width: max-content;
   min-width: 100%;
-  padding: 0 240px 72px 0;
+  margin-top: calc(50vh - var(--posts-top) - 14rem);
+  padding: 0 240px 0 0;
 }
 
 /* The pen line, drawn over the whole timeline */
@@ -265,16 +278,26 @@ main {
   display: flex;
   gap: 160px;
   align-items: flex-start;
-  margin: 168px 0 0;
+  margin: var(--posts-top) 0 0;
   padding: 0;
   list-style: none;
 }
 
 .post {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: min-content;
   line-height: 1.1;
+}
+
+/* The date and tags sit just above the media, out of the way, so a row that wraps onto two lines
+   doesn't push its post's media down out of line with the others */
+.post > .tags {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
 }
 
 .media {
@@ -422,16 +445,22 @@ main {
 /* On narrow screens the timeline runs down the page, and each post's media swipes sideways.
    The line weaves down through the margins either side of the posts. */
 @media (max-width: 640px) {
+  html {
+    overscroll-behavior-y: auto;
+  }
+
   main {
     display: block;
-    min-height: 0;
+    height: auto;
     overflow-x: clip;
+    overflow-y: visible;
   }
 
   .timeline {
     flex-direction: column;
     align-items: stretch;
     width: auto;
+    margin-top: 0;
     padding: 0 0 120px;
   }
 
@@ -467,6 +496,10 @@ main {
   .post {
     width: auto;
     min-width: 0;
+  }
+
+  .post > .tags {
+    position: static;
   }
 
   /* The pictures stack down the post, each the full width of it */

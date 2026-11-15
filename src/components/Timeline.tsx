@@ -670,14 +670,17 @@ export default function Timeline({ posts }: { posts: Post[] }) {
       // Weave between the posts: under the first, over the second, and so on, crossing through
       // the gap between each pair. Each post gets its own random dips, and now and then a loop-de-loop.
       // Down the page, the line weaves the same way through the margins: right of the first post,
-      // left of the second, and so on.
+      // left of the second, and so on. On wide screens a post's date and tags hang above its box,
+      // so the post's top is theirs.
       const items = [...postsRef.current!.children].map((item, i) => {
         const rect = item.getBoundingClientRect();
+        const tagsRect = item.querySelector(".tags")!.getBoundingClientRect();
+
         return {
           id: visiblePosts[i].id,
           left: rect.left - origin.left,
           right: rect.right - origin.left,
-          top: rect.top - origin.top,
+          top: tagsRect.top - origin.top,
           bottom: rect.bottom - origin.top,
         };
       });
