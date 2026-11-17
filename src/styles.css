@@ -281,16 +281,19 @@ main {
   margin: var(--posts-top) 0 0;
   padding: 0;
   list-style: none;
+}
 
-  /* Picking a tag fades the posts out and the filtered ones in (see FADE_MS in Timeline.tsx) */
-  transition: opacity 200ms ease;
+/* Picking a tag lays a still copy of the posts over them, which fades out as the filtered posts
+   fade in underneath (see copyPosts in Timeline.tsx) */
+.posts.posts-copy {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
+  transition: opacity 300ms ease;
 
-  &.is-hidden {
+  &.is-gone {
     opacity: 0;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
   }
 }
 
@@ -300,6 +303,19 @@ main {
   flex-direction: column;
   width: min-content;
   line-height: 1.1;
+
+  /* Picking a tag fades in the posts that changed (see FADE_MS in Timeline.tsx). They're hidden
+     straight away, under the copy of the old posts, even when they were already on the page. */
+  transition: opacity 300ms ease;
+
+  &.is-hidden {
+    opacity: 0;
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
 }
 
 /* The date and tags sit just above the media, out of the way, so a row that wraps onto two lines
@@ -321,8 +337,10 @@ main {
     position: relative;
   }
 
+  /* Canvases stand in for videos in the copy of the posts that fades out when picking a tag */
   img,
-  video {
+  video,
+  canvas {
     display: block;
     width: auto;
     max-width: none;
@@ -332,7 +350,7 @@ main {
 
 /* Posts without a video get as much space at the bottom as video controls take, so filtering
    videos in or out doesn't change the timeline's height and shift everything up or down */
-.post:not(:has(video)) {
+.post:not(:has(.video)) {
   padding-bottom: calc(var(--controls-gap) + var(--controls-height));
 }
 
@@ -523,7 +541,8 @@ main {
     }
 
     img,
-    video {
+    video,
+    canvas {
       width: 100%;
       height: auto;
     }

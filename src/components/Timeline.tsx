@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Media } from "../media";
 
 type Post = {
@@ -23,10 +24,10 @@ type Lines = {
 // Tilt of the name, matching its CSS rotate
 const NAME_TILT = (-28 * Math.PI) / 180;
 
-// When the filter changes, the posts fade out, change, and fade back in, while the line reshapes from
-// its old shape to its new one through this many points along it. FADE_MS matches the transition on
-// .posts in styles.css.
-const FADE_MS = 200;
+// When the filter changes, the posts that change crossfade to the new ones, while the line reshapes
+// from its old shape to its new one through this many points along it. FADE_MS matches the
+// transitions on .post and .posts-copy in styles.css.
+const FADE_MS = 300;
 const MORPH_MS = 500;
 const MORPH_POINTS = 300;
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
@@ -541,10 +542,11 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
   const [drawDuration, setDrawDuration] = useState<number | null>(null);
   const [drawnIn, setDrawnIn] = useState(false);
 
-  // While the filter changes: whether the posts are faded out, and the line's shape before the change,
-  // so it can reshape from there. Each pick of a tag gets a number, so a later pick takes over from
-  // one still under way.
-  const [postsHidden, setPostsHidden] = useState(false);
+  // While the filter changes: the first new post that's still faded out (the ones before it are the same
+  // before and after, so they stay put), and the line's shape before the change, so it can reshape from
+  // there.
+  // Each pick of a tag gets a number, so a later pick takes over from one still under way.
+  const [hiddenFrom, setHiddenFrom] = useState<number | null>(null);
   const morphFrom = useRef<string | null>(null);
   const pick = useRef(0);
   const hasLine = lines !== null;
@@ -916,8 +918,9 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
     };
   }, [lines]);
 
-  // Glide back to the start, fade the posts out, filter, and fade the filtered posts in as the line
-  // reshapes around them and the tag's loop draws in
+  // Glide back to the start, then crossfade the posts that change to the filtered ones as the line
+  // reshapes around them and the tag's loop draws in. Posts at the start that are the same either way
+  // are left alone: everything up to them is the same, so they don't move.
   async function selectTag(newTag: string | null) {
     const thisPick = ++pick.current;
     const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -929,17 +932,68 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
     document.querySelector("main")!.scrollTo({ left: 0 });
     window.scrollTo({ top: 0 });
 
-    setPostsHidden(true);
-    await new Promise((resolve) => setTimeout(resolve, reduceMotion ? 0 : FADE_MS));
-    if (thisPick !== pick.current) return;
+    const newPosts = newTag ? posts.filter((post) => post.tags.includes(newTag)) : posts;
+    let unchanged = 0;
+    while (visiblePosts[unchanged] && visiblePosts[unchanged].id === newPosts[unchanged]?.id) unchanged++;
+
+    const copy = reduceMotion ? null : copyPosts(unchanged);
 
     morphFrom.current = reduceMotion ? null : (mainLineRef.current?.getAttribute("d") ?? null);
 
-    setTag(newTag);
-    if (newTag) setPillTag(newTag);
-    setPostsHidden(false);
+    // The new posts arrive faded out under the copy (rendered straight away, so they're on the page
+    // faded out before it starts to fade), and once the browser has painted them that way, they fade
+    // in as it fades out
+    flushSync(() => {
+      setTag(newTag);
+      if (newTag) setPillTag(newTag);
+      if (copy) setHiddenFrom(unchanged);
+    });
 
     history.replaceState(null, "", newTag ? `/${encodeURIComponent(newTag)}` : "/");
+    if (!copy) return;
+
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    copy.classList.add("is-gone");
+    setTimeout(() => copy.remove(), FADE_MS);
+    if (thisPick === pick.current) setHiddenFrom(null);
+  }
+
+  // A still copy of the posts as they are, laid over them, to fade out while the filtered posts fade in
+  // underneath. The first `unchanged` posts stay as they are, so they're left out of it. Videos are
+  // copied as their current frame.
+  function copyPosts(unchanged: number) {
+    const list = postsRef.current!;
+    const copy = list.cloneNode(true) as HTMLOListElement;
+    const videos = list.querySelectorAll("video");
+
+    copy.querySelectorAll("video").forEach((video, i) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.width;
+      canvas.height = video.height;
+      if (videos[i].readyState >= 2) canvas.getContext("2d")!.drawImage(videos[i], 0, 0, video.width, video.height);
+      video.replaceWith(canvas);
+    });
+
+    [...copy.children].slice(0, unchanged).forEach((post) => ((post as HTMLElement).style.visibility = "hidden"));
+
+    copy.classList.add("posts-copy");
+    copy.inert = true;
+    copy.setAttribute("aria-hidden", "true");
+
+    // Measured exactly, as the posts can sit a fraction of a pixel off
+    const timeline = timelineRef.current!;
+    const listRect = list.getBoundingClientRect();
+    const origin = timeline.getBoundingClientRect();
+
+    Object.assign(copy.style, {
+      left: `${listRect.left - origin.left}px`,
+      top: `${listRect.top - origin.top}px`,
+      width: `${listRect.width}px`,
+    });
+
+    timeline.appendChild(copy);
+    return copy;
   }
 
   return (
@@ -1010,9 +1064,12 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
         </span>
       </div>
 
-      <ol ref={postsRef} className={`posts ${postsHidden ? "is-hidden" : ""}`}>
+      <ol ref={postsRef} className="posts">
         {visiblePosts.map((post, postIndex) => (
-          <li key={post.id} className="post">
+          <li
+            key={post.id}
+            className={`post ${hiddenFrom !== null && postIndex >= hiddenFrom ? "is-hidden" : ""}`}
+          >
             <ul className="tags">
               <li>
                 <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
