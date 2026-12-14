@@ -34,7 +34,6 @@ body {
 /* A pen-drawn text cursor, leaning 15° to hint at Biro Script's forward slant. The name is
    tilted, so its cursor tilts with it instead. */
 .caption,
-.tags time,
 .tag-label {
   cursor: url("./cursors/text.svg") 16 16, text;
 }
@@ -303,6 +302,10 @@ main {
   flex-direction: column;
   width: min-content;
   line-height: 1.1;
+
+  /* Room for the date and tags above, and the line around it, when a permalink scrolls to a post
+     too big to fit on screen */
+  scroll-margin: 64px;
 
   /* Picking a tag fades in the posts that changed (see FADE_MS in Timeline.tsx). They're hidden
      straight away, under the copy of the old posts, even when they were already on the page. */

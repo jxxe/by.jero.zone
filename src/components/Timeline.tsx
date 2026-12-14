@@ -597,6 +597,31 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
     };
   }, []);
 
+  // A post's permalink is /#<id>: open the timeline scrolled to that post, in the middle of the screen,
+  // or from its start if it's too big to fit. The browser doesn't scroll there itself. Clicking a
+  // date on this page glides there instead.
+  useEffect(() => {
+    const scrollToPost = (behavior: ScrollBehavior) => {
+      const post = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (!post) return;
+
+      post.scrollIntoView({
+        behavior,
+        inline: post.offsetWidth < innerWidth ? "center" : "start",
+        block: post.offsetHeight < innerHeight ? "center" : "start",
+      });
+    };
+
+    const onHashChange = () => {
+      scrollToPost(matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+    };
+
+    scrollToPost("auto");
+    window.addEventListener("hashchange", onHashChange);
+
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   // Resolves once the timeline is back at the start, or has stopped short of it (say the reader
   // scrolled the other way in the meantime). Not every browser has a scrollend event, so this
   // watches the scroll position every frame instead.
@@ -1068,11 +1093,15 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
         {visiblePosts.map((post, postIndex) => (
           <li
             key={post.id}
+            id={post.id}
             className={`post ${hiddenFrom !== null && postIndex >= hiddenFrom ? "is-hidden" : ""}`}
           >
             <ul className="tags">
               <li>
-                <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
+                {/* A post's permalink is the whole timeline, scrolled to the post */}
+                <a href={`/#${post.id}`}>
+                  <time dateTime={post.date.toISOString()}>{formatDate(post.date)}</time>
+                </a>
               </li>
 
               {post.tags
