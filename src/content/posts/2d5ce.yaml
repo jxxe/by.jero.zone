@@ -2,7 +2,6 @@ date: 2026-08-28
 caption: Interviewer, a CoderPad replacement I built for SHV. It’s based on sandbox VMs and starts in seconds. It can run any programming language and exposes a real terminal and web servers. The editor, canvas, terminal, and notes are realtime and can be accessed wherever candidates feel most comfortable—through the web or a candidate’s personal IDE.
 tags: []
 media:
-  - /media/2d5ce.png
   - /media/2d5ce-2.png
   - /media/2d5ce-3.png
   - /media/2d5ce-4.png
