@@ -597,9 +597,9 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
     };
   }, []);
 
-  // A post's permalink is /#<id>: open the timeline scrolled to that post, in the middle of the screen,
-  // or from its start if it's too big to fit. The browser doesn't scroll there itself. Clicking a
-  // date on this page glides there instead.
+  // A post's permalink is /#<id>: open the timeline scrolled to that post, a little in from the start
+  // of the screen (see scroll-margin in the CSS), or down the page, in the middle of the screen if it
+  // fits. The browser doesn't scroll there itself. Clicking a date on this page glides there instead.
   useEffect(() => {
     const scrollToPost = (behavior: ScrollBehavior) => {
       const post = document.getElementById(decodeURIComponent(location.hash.slice(1)));
@@ -607,7 +607,7 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
 
       post.scrollIntoView({
         behavior,
-        inline: post.offsetWidth < innerWidth ? "center" : "start",
+        inline: "start",
         block: post.offsetHeight < innerHeight ? "center" : "start",
       });
     };

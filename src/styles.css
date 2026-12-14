@@ -303,9 +303,10 @@ main {
   width: min-content;
   line-height: 1.1;
 
-  /* Room for the date and tags above, and the line around it, when a permalink scrolls to a post
-     too big to fit on screen */
+  /* Where a permalink scrolls a post to: a little in from the left, leaving a glimpse of the timeline
+     before it, and down the page, with room for the date and tags above it */
   scroll-margin: 64px;
+  scroll-margin-left: 300px;
 
   /* Picking a tag fades in the posts that changed (see FADE_MS in Timeline.tsx). They're hidden
      straight away, under the copy of the old posts, even when they were already on the page. */
