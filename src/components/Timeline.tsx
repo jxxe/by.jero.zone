@@ -551,9 +551,17 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
   const pick = useRef(0);
   const hasLine = lines !== null;
 
-  // Once the media has loaded and the line has its final shape, draw it in at a steady pen speed
+  // Once the media has loaded and the line has its final shape, draw it in at a steady pen speed.
+  // A post's permalink opens partway along the timeline, past where the drawing would be, so the
+  // line is there from the start instead.
   useEffect(() => {
     if (!hasLine) return;
+
+    if (document.getElementById(decodeURIComponent(location.hash.slice(1)))) {
+      setDrawDuration(0);
+      setDrawnIn(true);
+      return;
+    }
 
     let frame = 0;
 
@@ -1069,7 +1077,11 @@ export default function Timeline({ posts, initialTag }: { posts: Post[]; initial
         type="button"
         inert={!scrolledAway}
         aria-label="Back to the start"
-        onClick={scrollToStart}
+        onClick={() => {
+          // Leaving the post behind, so drop its permalink too
+          history.replaceState(null, "", location.pathname + location.search);
+          scrollToStart();
+        }}
         className={`back-to-start ${scrolledAway ? "is-shown" : ""}`}
       >
         <svg viewBox="0 0 32 32" aria-hidden="true">
